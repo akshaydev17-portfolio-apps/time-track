@@ -14,7 +14,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 /**
  * The site row as site-shell draws it (shell/nav.ts), with Time Track last and current. It
  * is the slot's fallback: site-shell leaves the slot as the app wrote it until Time Track is
- * in its app list (a follow-up in akshayDev17/site-themes), then fills it from that list.
+ * in its app list (a follow-up in akshaydev17-portfolio-apps/site-themes), then fills it from that list.
  */
 function fallbackRow(atRoot: boolean): string {
   const apps: [string, string, string?][] = [

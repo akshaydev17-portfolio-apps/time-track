@@ -6,7 +6,7 @@
 // (1280) and phone (390) widths in light and dark: no horizontal page scroll, and, with
 // SHOTS_DIR set, a screenshot. Any console error or page error fails the run.
 //
-// Needs: SITE_THEMES_DIR (a checkout of akshayDev17/site-themes), `uv` for the backend, and
+// Needs: SITE_THEMES_DIR (a checkout of akshaydev17-portfolio-apps/site-themes), `uv` for the backend, and
 // Chrome (CHROME_PATH, or the usual install path). It rebuilds out/ against the local API.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -56,7 +56,7 @@ async function startProcess(cmd, args, opts, ready) {
 }
 
 before(async () => {
-  assert.ok(siteThemes && existsSync(join(siteThemes, 'shell/wrangler.jsonc')), 'set SITE_THEMES_DIR to a checkout of akshayDev17/site-themes');
+  assert.ok(siteThemes && existsSync(join(siteThemes, 'shell/wrangler.jsonc')), 'set SITE_THEMES_DIR to a checkout of akshaydev17-portfolio-apps/site-themes');
   assert.ok(CHROME, 'no Chrome found: set CHROME_PATH');
   if (shots) mkdirSync(shots, { recursive: true });
   const apiPort = await freePort();
