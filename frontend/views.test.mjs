@@ -462,6 +462,16 @@ test('every view and transition on the board', async () => {
   assert.equal(await page.locator('.grow.total .pdot').count(), 1);
   assert.equal(await content(page.locator('.grow.total .pnote')), 'Median of the previous 7 days');
   assert.equal(await page.locator('.grow:not(.total) .pdot, .grow:not(.total) .pnote').count(), 0, 'the other charts stay off');
+  // its circle fills on the hovered day and the readout gains its value under the day's own;
+  // the first saved day has no day before it, so the readout there is the day's own alone
+  const totalPlot = page.locator('.grow.total .plot');
+  const plotBox = await totalPlot.boundingBox();
+  await totalPlot.hover({ position: { x: plotBox.width - 4, y: 20 } });
+  assert.equal(await page.locator('.grow.total .pdot.on').count(), 1);
+  assert.match(await page.locator('.grow.total .gtip-prev').textContent(), /^Previous 7-day median · (\d+ h \d{2} m|\d+ m)$/);
+  await totalPlot.hover({ position: { x: 4, y: 20 } });
+  assert.equal(await page.locator('.grow.total .pdot.on, .grow.total .gtip-prev').count(), 0);
+  assert.match(await page.locator('.grow.total .gtip').textContent(), /^\w{3} \d{1,2} \w{3} · (\d+ h \d{2} m|\d+ m)$/);
   // range is kept by the page, and so are the switches when it changes
   await btn(page, '90 days').click();
   assert.equal(await page.locator('.grow.total .ptog').getAttribute('aria-pressed'), 'true');

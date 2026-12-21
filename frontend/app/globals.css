@@ -221,11 +221,15 @@ a { color: inherit; }
 .gdot.rm.on { fill: var(--text-muted); }
 /* the previous-week median: solid, so its shape as well as its colour tells it from the dashed median */
 .pline { fill: none; stroke: var(--prev7); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.pdot { fill: var(--prev7); }
+/* its circles are the graph line's own, in the line's colour: hollow, filled on the hovered day */
+.pdot { fill: var(--card); stroke: var(--prev7); stroke-width: 1.5; }
+.pdot.on { fill: var(--prev7); }
 .gl { stroke: var(--line); stroke-width: 1; }
 .gcur { stroke: var(--line-strong); stroke-width: 1; }
 .medl { stroke: var(--text); stroke-width: 1.3; stroke-dasharray: 5 4; opacity: .7; }
 .gtip { position: absolute; z-index: 2; pointer-events: none; white-space: nowrap; font-family: var(--mono); font-size: .72rem; line-height: 1.3; padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--surface); box-shadow: var(--shadow-rest); }
+/* the previous-week line's reading, a second line under the day's own */
+.gtip-prev { display: block; }
 /* The Total graph leads, on its own tint of the theme's accent so it reads as the main one. */
 .grow.total { margin-bottom: 22px; }
 .grow.total .card { background: color-mix(in oklab, var(--accent) 8%, var(--card)); border-color: color-mix(in oklab, var(--accent) 50%, var(--card-line)); }
@@ -233,6 +237,8 @@ a { color: inherit; }
 .grow.total .gline { stroke-width: 2.25; }
 .grow.total .gdot { fill: color-mix(in oklab, var(--accent) 8%, var(--card)); }
 .grow.total .gdot.on { fill: var(--accent); }
+.grow.total .pdot { fill: color-mix(in oklab, var(--accent) 8%, var(--card)); }
+.grow.total .pdot.on { fill: var(--prev7); }
 .grow.total .mcard .v { color: var(--accent); }
 .mcard { padding: 12px 16px; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
 .mcard .k { font-family: var(--mono); font-size: .625rem; letter-spacing: .12em; text-transform: uppercase; color: var(--text-muted); }

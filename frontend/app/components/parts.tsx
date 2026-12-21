@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { hoursToFit } from '../../lib/charts';
+import { hoursToFit, previousTip } from '../../lib/charts';
 import { displayPieces, dur } from '../../lib/format';
 import { elapsedAt, isRunning, MAX_TIMERS, type CardMode, type Pill as PillT } from '../../lib/views';
 import type { Timer } from '../../lib/types';
@@ -213,7 +213,9 @@ function runs(points: (number | null)[]): [number, number][][] {
  * nothing and breaks the line), the dashed median, and its median card beside it. Hover or a
  * tap shows a day's date and value. A switch on its row adds a solid line of the previous
  * week's median (`previous`, from lib/charts.ts) and its note on the median card; the page
- * holds whether it is on. With the switch off the graph is drawn exactly as it is without it.
+ * holds whether it is on. That line has a circle on each of its days too, and on a hovered day
+ * its circle fills as the day's own does and the readout gains a second line with its value.
+ * With the switch off the graph is drawn exactly as it is without it.
  */
 export function GraphRow({
   title, points, tips, median, medianNote, from, to, sub, removed, sample, total, previous, showPrevious, onTogglePrevious,
@@ -273,10 +275,23 @@ export function GraphRow({
   // the readout sits above the day's point (below it near the top), never past either edge
   const tipLeft = at === null ? 0 : Math.max(0, Math.min(100, (x(at) / width) * 100));
   const pointY = at === null || points[at] === null ? PLOT_H / 2 : y(points[at]!);
-  const above = pointY > 34;
+  // the previous-week line's reading on that day, when the line is shown and has a point there.
+  // The readout is then two lines and never covers either circle: it sits above the higher one,
+  // or below the lower one, or between the two, and where none has the room, above or below,
+  // whichever overruns the plot less.
+  const prevAt = showPrevious && at !== null ? (previous[at] ?? null) : null;
+  const prevTip = previousTip(prevAt);
+  const prevY = prevAt === null ? pointY : y(prevAt);
+  const highY = Math.min(pointY, prevY);
+  const lowY = Math.max(pointY, prevY);
+  const overTop = 50 - highY;
+  const overBottom = lowY + r + 46 - PLOT_H;
+  const between = overBottom > 0 && lowY - highY >= 2 * r + 58;
+  const above = prevAt === null ? pointY > 34 : overTop < 0 || (overBottom > 0 && !between && overTop <= overBottom);
+  const belowY = between ? highY : lowY;
   const tipStyle = {
     left: `${tipLeft}%`,
-    top: `${above ? pointY - r - 6 : pointY + r + 6}px`,
+    top: `${above ? highY - r - 6 : belowY + r + 6}px`,
     transform: `translate(-${tipLeft}%, ${above ? '-100%' : '0'})`,
   };
 
@@ -307,11 +322,12 @@ export function GraphRow({
               <line className="gl" x1="0" x2={width} y1={y(mid * 60)} y2={y(mid * 60)} />
               {median !== null && <line className="medl" x1="0" x2={width} y1={y(median)} y2={y(median)} />}
               {at !== null && <line className="gcur" x1={x(at)} x2={x(at)} y1="0" y2={PLOT_H} />}
-              {showPrevious && runs(previous).map((run) =>
-                run.length > 1 ? (
-                  <polyline key={run[0][0]} className="pline" points={run.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} />
-                ) : (
-                  <circle key={run[0][0]} className="pdot" cx={x(run[0][0])} cy={y(run[0][1])} r="2.5" />
+              {showPrevious && runs(previous).filter((run) => run.length > 1).map((run) => (
+                <polyline key={run[0][0]} className="pline" points={run.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} />
+              ))}
+              {showPrevious && previous.map((v, i) =>
+                v === null ? null : (
+                  <circle key={i} className={`pdot${i === at ? ' on' : ''}`} cx={x(i)} cy={y(v)} r={i === at ? r + 1.5 : r} />
                 ),
               )}
               {runs(points).map((run) => (
@@ -326,6 +342,7 @@ export function GraphRow({
             {at !== null && (
               <div className="gtip" role="status" style={tipStyle}>
                 {tips[at]}
+                {prevTip && <span className="gtip-prev">{prevTip}</span>}
               </div>
             )}
           </div>

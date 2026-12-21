@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { dateLabel, dateOf, dayNumber, displayPieces, dur, median, timeParts, untilLabel } from './format.ts';
 import { clockTime, dayStamp, localDate, momentLabel, zoneLabel, zoneMidnight } from './zones.ts';
 import { cardClock, cardMode, dayPanel, listPill, settled, trackerView } from './views.ts';
-import { charts, hoursToFit, medianNote, previousWeekMedian, rangeDays, toggleAll, toggleOne } from './charts.ts';
+import { charts, hoursToFit, medianNote, previousTip, previousWeekMedian, rangeDays, toggleAll, toggleOne } from './charts.ts';
 import { freshDemo, parseDemo } from './demo.ts';
 import { applyTimers } from './timers.ts';
 import { SAMPLE_DAYS } from './sample.ts';
@@ -330,6 +330,16 @@ test('previous week: the scale grows to hold a line that stands above every poin
   assert.equal(hoursToFit([null, null]), 1);
   // the days before the view ran to 150 minutes, so the line starts at 150: 3 hours hold it
   assert.equal(hoursToFit([20, null, 50, 35, 150, null, 95, 40]), 3);
+});
+
+test('previous week: the readout line gives the value as a day is written, and nothing where the line has no point', () => {
+  assert.equal(previousTip(38), 'Previous 7-day median · 38 m');
+  assert.equal(previousTip(0), 'Previous 7-day median · 0 m');
+  // a half minute rounds as a day's own value does
+  assert.equal(previousTip(180.5), 'Previous 7-day median · 3 h 01 m');
+  assert.equal(previousTip(null), null);
+  // a day past the end of the line
+  assert.equal(previousTip(undefined), null);
 });
 
 test('the global toggle: all on turns all off, anything else turns all on', () => {

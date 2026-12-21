@@ -129,6 +129,15 @@ export function previousWeekMedian(values: Map<number, number>, axis: number[]):
   });
 }
 
+/**
+ * What the readout says about the previous-week line on a hovered day, under the day's own
+ * reading (which already carries the date): the same `dur` the day's value is written with.
+ * Null where the line has no point, so the readout says nothing about it there.
+ */
+export function previousTip(minutes: number | null | undefined): string | null {
+  return minutes == null ? null : `Previous 7-day median · ${dur(minutes)}`;
+}
+
 /** The hours a graph's scale reaches: the whole hour at or above the largest value drawn, 1 at least. */
 export function hoursToFit(minutes: (number | null)[]): number {
   return Math.max(1, Math.ceil(Math.max(0, ...minutes.filter((v): v is number => v !== null)) / 60));
