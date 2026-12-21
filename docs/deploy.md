@@ -91,7 +91,7 @@ Settings → Environments → New environment `production`, with two environment
 
 ## D. site-shell
 
-The frontend binds the `site-shell` Worker (akshayDev17/site-themes) for the theme and the
+The frontend binds the `site-shell` Worker (akshaydev17-portfolio-apps/site-themes) for the theme and the
 site row; it is already deployed. Until Time Track is added to site-themes' app list (a
 separate follow-up there), site-shell leaves the row as this app draws it, which already
 shows "Time Track" last and current.
@@ -115,7 +115,7 @@ open the pages at exactly that address.
 
 `next dev` has no `worker.js`, so tracker URLs (`/time-track/<slug>`) do not resolve there and
 the page has no theme or site row. For the real thing, build against the local API and run
-the Worker with site-shell (`SITE_THEMES_DIR` is a checkout of akshayDev17/site-themes):
+the Worker with site-shell (`SITE_THEMES_DIR` is a checkout of akshaydev17-portfolio-apps/site-themes):
 
 ```sh
 ALLOWED_ORIGIN=http://127.0.0.1:8788 uv run python local_server.py   # in backend/

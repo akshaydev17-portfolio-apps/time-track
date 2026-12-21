@@ -1,4 +1,4 @@
-// site-shell's custom elements (akshayDev17/site-themes, shell/).
+// site-shell's custom elements (akshaydev17-portfolio-apps/site-themes, shell/).
 //   <site-slot>: filled at the edge from the site's app list; what the app renders inside
 //   it is the fallback.
 //   <site-theme-picker>: the shared theme picker, defined by /_site/<build>/site.js.

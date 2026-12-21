@@ -18,7 +18,7 @@
  * from the address bar. Slugs never take a page's own name (backend rules.RESERVED_SLUGS).
  *
  * Every HTML page then passes through site-shell (the `SHELL` service binding,
- * akshayDev17/site-themes shell/), which adds the shared theme to <head> and fills the
+ * akshaydev17-portfolio-apps/site-themes shell/), which adds the shared theme to <head> and fills the
  * masthead's site row slot, failing open: with site-shell missing or throwing, the page is
  * served exactly as built. `/time-track/_site/*` and `/_site/*` forward to site-shell's own
  * files; in production the zone routes /_site/* to site-shell directly, so a bare `/_site/*`
