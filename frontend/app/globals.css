@@ -146,6 +146,12 @@ a { color: inherit; }
 .thead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 14px; }
 .thead h2 { font-weight: 600; font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.1; letter-spacing: -.015em; }
 .thead .meta { font-family: var(--mono); font-size: .72rem; color: var(--text-muted); letter-spacing: .04em; }
+/* A tracker's kind, beside its name: a Daily log solid in the accent, a Running total in the
+   accent's tint. The icon and the words say which; the colour only repeats it. */
+.kind { display: inline-flex; align-items: center; gap: 6px; flex: none; font-family: var(--mono); font-size: .6875rem; line-height: 1.3; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; padding: 3px 10px 3px 8px; border-radius: 999px; border: 1px solid color-mix(in oklab, var(--accent) 55%, var(--card-line)); background: color-mix(in oklab, var(--accent) 10%, var(--card)); color: var(--text); }
+.kind svg { flex: none; color: var(--accent); }
+.kind.daily { background: var(--accent); border-color: var(--accent); color: var(--on-solid); }
+.kind.daily svg { color: inherit; }
 .thead .right { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 @media (max-width: 640px) { .thead .right { margin-left: 0; width: 100%; } }
 .dayp { padding: 16px 20px 18px; margin-bottom: 28px; }
@@ -172,6 +178,7 @@ a { color: inherit; }
 .trk-main { min-width: 0; }
 .trk .tn { font-family: var(--serif); font-size: 1.3rem; line-height: 1.2; color: var(--text); text-decoration: underline 1px; text-decoration-color: var(--line-strong); text-underline-offset: .25em; }
 .trk .tn:hover { color: var(--accent); text-decoration-color: currentColor; }
+.trk-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .trk .tm { font-family: var(--mono); font-size: .72rem; color: var(--text-muted); margin-top: 2px; }
 .trk .ts { margin-top: 8px; }
 .acts { display: flex; gap: 8px; align-items: center; }
@@ -191,6 +198,18 @@ a { color: inherit; }
 .stepper output { min-width: 3.2rem; text-align: center; font-family: var(--mono); font-size: 1.05rem; border-left: 1px solid var(--line); border-right: 1px solid var(--line); line-height: 44px; }
 .hint { font-size: .92rem; color: var(--text-muted); line-height: 1.45; }
 .hint2 { margin-top: 16px; }
+/* A dropdown draws the theme picker's arrow in place of the browser's, to the picker's own
+   measures: the same chevron, .75em wide, centred on the field's height, 12px in from the
+   field's right edge (11px inside its border), with the value kept 8px clear of it. */
+.sel { position: relative; display: block; width: 100%; font-size: 1.0625rem; }
+.sel select.inp { appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: calc(11px + max(.75em, 8px) + 8px); }
+.sel::after { content: ""; position: absolute; right: 12px; top: 50%; width: .75em; min-width: 8px; aspect-ratio: 10 / 6; transform: translateY(-50%); pointer-events: none; background: var(--text);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
+.kinds { display: flex; flex-direction: column; gap: 4px; }
+.kinds dt { display: inline; color: var(--text-body); font-weight: 600; }
+.kinds dt::after { content: ": "; }
+.kinds dd { display: inline; }
 .frow { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
 
 /* graphs */
@@ -244,6 +263,29 @@ a { color: inherit; }
 .mcard .k { font-family: var(--mono); font-size: .625rem; letter-spacing: .12em; text-transform: uppercase; color: var(--text-muted); }
 .mcard .v { font-family: var(--mono); font-size: 1.55rem; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .mcard .s { font-size: .85rem; color: var(--text-muted); line-height: 1.35; }
+/* A Running total's Charts page: one row per timer with what it has added up to and a bar of
+   its share of the largest, under the sum of them all. A running timer's row is the green of
+   its card on the tracker page. */
+.totals { padding: 6px 0; margin-bottom: 12px; }
+.totals ol { list-style: none; }
+.tot { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 6px 10px; padding: 10px 16px; }
+.tot + .tot, .totals ol .tot { border-top: 1px solid var(--line); }
+.tot-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.05rem; line-height: 1.25; grid-column: 2; }
+.tot-v { grid-column: 4; font-family: var(--mono); font-size: 1.05rem; font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; }
+.tot .tag { grid-column: 3; }
+.tot-bar { grid-column: 2 / -1; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.tot-bar span { display: block; height: 100%; min-width: 2px; border-radius: 4px; background: var(--accent); }
+.tot.run .tot-bar span { background: var(--ok); }
+.tot.run .tot-v { color: var(--ok); }
+.tot.run .tc-no { background: var(--ok); color: var(--on-solid); }
+.tag.running { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 55%, transparent); }
+.tot.sum { grid-template-columns: minmax(0, 1fr) auto; background: color-mix(in oklab, var(--accent) 8%, var(--card)); margin-top: -6px; border-radius: var(--radius-card) var(--radius-card) 0 0; padding-top: 14px; padding-bottom: 14px; }
+.tot.sum .tot-name { grid-column: 1; font-weight: 600; }
+.tot.sum .tot-v { grid-column: 2; font-size: 1.55rem; color: var(--accent); }
+/* the days a Running total saved while it still had days */
+.gsec.before .ps .right { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.gsec.before .ps .right .ptog { margin-left: 0; }
+@media (max-width: 640px) { .gsec.before .ps .right { margin-left: 0; width: 100%; } }
 /* The previous-week toggles, one per chart and a global one: a switch in a button the size of
    the range control's. The side the thumb sits on says on or off; the line's colour on the
    track only repeats it. */

@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dateLabel, dateOf, dayNumber, displayPieces, dur, median, timeParts, untilLabel } from './format.ts';
 import { clockTime, dayStamp, localDate, momentLabel, zoneLabel, zoneMidnight } from './zones.ts';
-import { cardClock, cardMode, dayPanel, listPill, settled, trackerView } from './views.ts';
+import { cardClock, cardMode, dayPanel, deleteWarning, listPill, runningTotals, settled, totalPanel, trackerView } from './views.ts';
+import { DEFAULT_KIND, KINDS, isTotal, kindInfo, parseKind } from './kinds.ts';
 import { charts, hoursToFit, medianNote, previousTip, previousWeekMedian, rangeDays, toggleAll, toggleOne } from './charts.ts';
 import { freshDemo, parseDemo } from './demo.ts';
 import { applyTimers } from './timers.ts';
@@ -162,6 +163,80 @@ test('Trackers list pills', () => {
   assert.deepEqual(listPillPlain({ ...base, last_outcome: 'saved', saved_date: '2026-11-14' }, NOW), { tone: 'ok', text: 'Saved · Sat 14 Nov' });
   assert.deepEqual(listPillPlain(base, NOW), { tone: '', text: 'New · not started yet' });
   assert.deepEqual(listPillPlain({ ...base, last_outcome: 'discarded' }, NOW), { tone: '', text: 'No open day' });
+});
+
+// ── kinds: Daily log and Running total ───────────────────────────────────────
+
+test('kinds: the two a tracker may be, as every page names them', () => {
+  assert.deepEqual(KINDS.map((k) => [k.value, k.label]), [['daily_log', 'Daily log'], ['running_total', 'Running total']]);
+  assert.equal(DEFAULT_KIND, 'daily_log');
+  assert.equal(kindInfo('running_total').label, 'Running total');
+  assert.equal(kindInfo('daily_log').label, 'Daily log');
+  assert.equal(kindInfo(undefined).label, 'Daily log', 'an answer with no kind is a Daily log, what every tracker was');
+  assert.equal(parseKind('running_total'), 'running_total');
+  assert.equal(parseKind('daily_log'), 'daily_log');
+  for (const other of ['', 'Running total', 'weekly', null, undefined]) assert.equal(parseKind(other), 'daily_log');
+  assert.equal(isTotal({ kind: 'running_total' }), true);
+  assert.equal(isTotal({ kind: 'daily_log' }), false);
+  assert.equal(isTotal({}), false);
+});
+
+test('a Daily log reads exactly as a tracker did before kinds', () => {
+  const open = day('2026-11-15', '09:02');
+  for (const t of [tracker({}), tracker({ last_outcome: 'discarded' }), tracker({ phase: 'live', open_day: open }),
+    tracker({ last_outcome: 'saved', saved_day: { ...day('2026-11-14', '18:30'), saved_at_ms: NOW } })]) {
+    const daily = { ...t, kind: 'daily_log' as const };
+    assert.equal(trackerView(daily, NOW), trackerView(t, NOW));
+    assert.deepEqual(dayPanel(daily, NOW), dayPanel(t, NOW));
+    assert.deepEqual(settled(daily, open.day_end_ms), { ...settled(t, open.day_end_ms), kind: 'daily_log' });
+  }
+});
+
+test('a Running total has one view: live, with no day, whatever the clock reads', () => {
+  const t = tracker({ kind: 'running_total', phase: 'live', timers: [timer(1, 'Reading', 2 * H, NOW - M), timer(2, '', 30 * M)] });
+  for (const now of [NOW, NOW + 24 * H, NOW + 400 * 24 * H]) {
+    assert.equal(trackerView(t, now), 'total');
+    assert.equal(settled(t, now), t, 'nothing closes or resets it');
+    assert.equal(cardClock(t, () => now)(), now, 'its cards read the clock, with no end to stop at');
+  }
+  assert.equal(cardMode('total'), 'live');
+  const p = totalPanel(t);
+  assert.deepEqual(p.pill, { tone: 'live', text: 'Running total · 1 running' });
+  assert.equal(p.explain, 'These timers keep adding up, on the server, so every device shows the same. There is no Start today and no 24-hour day: nothing stops, saves or resets them for you. Clear a timer to start its total again.');
+  assert.deepEqual(totalPanel(tracker({ kind: 'running_total', phase: 'live' })).pill, { tone: 'ok', text: 'Running total · nothing running' });
+  // even were it handed a day past its end, it would not be settled into a saved one
+  const withDay = { ...t, open_day: day('2026-11-10', '09:00') };
+  assert.equal(settled(withDay, NOW), withDay);
+  assert.equal(trackerView(withDay, NOW), 'total');
+});
+
+test('Trackers list pills: a Running total says how many timers run, never a day', () => {
+  const base = { slug: 'x', name: 'X', kind: 'running_total', timer_count: 3, running: 0, last_outcome: null, saved_date: null, open_day: null } as const;
+  assert.deepEqual(listPill(base, NOW), { tone: '', text: 'Nothing running' });
+  assert.deepEqual(listPill({ ...base, running: 2 }, NOW), { tone: 'live', text: '2 running' });
+  assert.deepEqual(listPill({ ...base, running: 1, saved_date: '2026-11-14' }, NOW), { tone: 'live', text: '1 running' }, 'the days it saved before are not its state');
+  // a Daily log's row is as it was
+  assert.deepEqual(listPillPlain({ ...base, kind: 'daily_log' }, NOW), { tone: '', text: 'New · not started yet' });
+});
+
+test('deleting a tracker: the warning names what its kind loses', () => {
+  const base = { slug: 'reading', name: 'Reading', timer_count: 3, running: 0, last_outcome: null, saved_date: null, open_day: null } as const;
+  assert.equal(deleteWarning({ ...base, kind: 'daily_log' }), 'Reading and every day in it are deleted for good.');
+  assert.equal(deleteWarning({ ...base, kind: 'running_total' }), 'Reading and the totals its timers have added up to are deleted for good, with any days it saved before.');
+});
+
+test('running totals: each timer\'s time now, its share of the largest, and the sum', () => {
+  const ts = [timer(1, 'Reading', 2 * H), timer(2, '', 30 * M, NOW - 30 * M), timer(3, 'Idle')];
+  assert.deepEqual(runningTotals(ts, NOW), {
+    sum: 3 * H,
+    rows: [
+      { id: 1, title: 'Reading', ms: 2 * H, running: false, share: 1 },
+      { id: 2, title: 'Timer 2', ms: H, running: true, share: 0.5 },
+      { id: 3, title: 'Idle', ms: 0, running: false, share: 0 },
+    ],
+  });
+  assert.equal(runningTotals(ts, NOW + 3 * H).rows[1].share, 1, 'a running timer overtakes as it counts');
+  assert.deepEqual(runningTotals([timer(1, '')], NOW), { sum: 0, rows: [{ id: 1, title: 'Timer 1', ms: 0, running: false, share: 0 }] });
 });
 
 // ── charts ───────────────────────────────────────────────────────────────────

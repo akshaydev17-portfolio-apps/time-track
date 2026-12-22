@@ -68,7 +68,7 @@ ROUTES = [
     ("PATCH", rf"/trackers/{SLUG}/timers/{TIMER}",
      lambda db, u, m, b, n: T.rename_timer(db, u, m["slug"], int(m["timer"]), _object(b), n)),
     ("DELETE", rf"/trackers/{SLUG}/timers/{TIMER}",
-     lambda db, u, m, b, n: T.remove_timer(db, u, m["slug"], int(m["timer"]), n)),
+     lambda db, u, m, b, n: T.remove_timer(db, u, m["slug"], int(m["timer"]), _object(b), n)),
     ("POST", rf"/trackers/{SLUG}/timers/{TIMER}/(?P<action>start|stop|clear)",
      lambda db, u, m, b, n: T.timer_action(db, u, m["slug"], int(m["timer"]), m["action"], _object(b), n)),
 ]

@@ -590,3 +590,228 @@ test('a day lasts 24 hours from its start, whatever the clock read, then closes 
   await dev('/__dev/session', { signed_in: false });
   assert.deepEqual(errors, []);
 });
+
+/**
+ * A tracker as migration 0004 leaves one that had saved days and became a Running total: its
+ * kind is fixed, so no click can make it. Written straight into the API's SQLite file.
+ */
+const SEED_OLD_HABITS = `
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+c = db.cursor()
+user = c.execute("SELECT id FROM users WHERE email = 'owner@example.com'").fetchone()[0]
+c.execute("INSERT INTO trackers (user_id, slug, name, kind, last_outcome, created_at_ms) VALUES (?, 'old-habits', 'Old habits', 'running_total', 'saved', 0)", (user,))
+tracker = c.lastrowid
+timers = []
+for position, name in enumerate(('Piano', 'Sketching'), 1):
+    c.execute("INSERT INTO timers (tracker_id, position, name) VALUES (?, ?, ?)", (tracker, position, name))
+    timers.append(c.lastrowid)
+for n, date in enumerate(('2026-11-10', '2026-11-11', '2026-11-13')):
+    c.execute("INSERT INTO history_days (tracker_id, date, tz, tz_label, day_start_ms, day_end_ms, started_at_ms, saved_at_ms) VALUES (?, ?, 'Asia/Kolkata', 'Kolkata (IST)', 0, 0, 0, 0)", (tracker, date))
+    day = c.lastrowid
+    for i, timer in enumerate(timers):
+        c.execute("INSERT INTO history_values (day_id, timer_id, ms) VALUES (?, ?, ?)", (day, timer, (n + 1) * (i + 2) * 600000))
+db.commit()
+`;
+
+test('a tracker\'s kind: chosen in the form, shown on the list, the tracker page and its charts; a Running total has no day', async () => {
+  const START = Date.parse('2026-12-01T10:00:00+05:30');
+  await dev('/__dev/session', { signed_in: true });
+  await serverAt(START);
+  const page = await newPage();
+  const kindOn = (scope) => content(scope.locator('.kind'));
+
+  // ── 3 · New tracker: the kind is one of the form's fields, opening on Daily log ──
+  await page.goto(`${app}/time-track/new`);
+  const kind = page.getByLabel('Kind', { exact: true });
+  assert.equal(await kind.inputValue(), 'daily_log');
+  assert.deepEqual(await kind.locator('option').allTextContents(), ['Daily log', 'Running total']);
+  await text(page, 'The kind is fixed once the tracker is created.');
+  // its arrow is the theme picker's chevron, not the browser's, to the picker's measures: 12px in
+  // from the field's right edge, .75em wide, centred on the field, the value 8px clear of it
+  const arrow = await kind.evaluate((el) => {
+    const field = getComputedStyle(el), mark = getComputedStyle(el.parentElement, '::after'), width = parseFloat(mark.width);
+    const edge = parseFloat(mark.right) - parseFloat(field.borderRightWidth);
+    return {
+      native: field.appearance, drawn: mark.maskImage.includes('M1 1l4 4 4-4'), right: parseFloat(mark.right),
+      width: width / parseFloat(mark.fontSize), centred: Math.abs(parseFloat(mark.top) - el.getBoundingClientRect().height / 2) < 0.5,
+      clear: parseFloat(field.paddingRight) - edge - width,
+    };
+  });
+  assert.deepEqual(arrow, { native: 'none', drawn: true, right: 12, width: 0.75, centred: true, clear: 8 });
+  const picker = await page.locator('site-theme-picker').evaluate((host) => {
+    const control = host.shadowRoot.querySelector('[role=combobox]'), chevron = control.querySelector('svg');
+    const box = control.getBoundingClientRect(), mark = chevron.getBoundingClientRect();
+    return { right: Math.round(box.right - mark.right), width: mark.width / parseFloat(getComputedStyle(control).fontSize) };
+  });
+  assert.deepEqual(picker, { right: arrow.right, width: arrow.width }, 'the same inset and size as the theme picker\'s arrow');
+  await page.getByLabel('Name', { exact: true }).fill('Lifetime');
+  await kind.selectOption({ label: 'Running total' });
+  for (let i = 0; i < 6; i++) await page.getByLabel('One fewer timer', { exact: true }).click();
+  assert.equal(await page.locator('output').textContent(), '4');
+  await look(page, 'v3-new-tracker-kind');
+  await btn(page, 'Create tracker').click();
+
+  // ── a Running total: its kind beside its name, no day, every timer works at once ──
+  await page.waitForURL(/\/time-track\/lifetime$/);
+  await text(page, 'Running total · nothing running');
+  assert.equal(await kindOn(page.locator('.thead')), 'Running total');
+  assert.equal(await page.locator('.thead .kind.total').count(), 1);
+  await text(page, 'There is no Start today and no 24-hour day: nothing stops, saves or resets them for you.');
+  for (const day of ['Start today', 'Save last day', 'Discard last day']) assert.equal(await btn(page, day).count(), 0, `no ${day}`);
+  assert.equal(await page.locator('.tc.grey').count(), 0);
+  assert.equal(await page.locator('.tc.press').count(), 4);
+  assert.equal(await page.getByLabel('Name for timer 1', { exact: true }).isEnabled(), true);
+  assert.equal(await page.locator('select').count(), 0, 'nothing on the page changes its kind');
+  for (const [i, name] of ['Reading', 'Guitar'].entries()) await page.getByLabel(`Name for timer ${i + 1}`, { exact: true }).fill(name);
+  await page.getByLabel('Name for timer 2', { exact: true }).press('Tab');
+  await btn(page, 'Start Reading').click();
+  await text(page, 'Running total · 1 running');
+  await btn(page, 'Start Guitar').click();
+  await page.waitForTimeout(1100);
+  await btn(page, 'Stop Guitar').click();
+  await btn(page, 'Resume Guitar').waitFor();
+  await look(page, 'v13-running-total');
+
+  // three days on: nothing closed, saved or reset it; Reading has counted every hour
+  const card = (name) => page.locator('.tc', { has: page.locator('.tc-name', { hasText: name }) });
+  const hours = async (name) => Number((await card(name).locator('.tc-disp').textContent()).split(':')[0]);
+  const answered = () => page.waitForResponse((r) => r.url() === `${api}/time-track/api/trackers/lifetime` && r.request().method() === 'GET');
+  await serverAt(START + 3 * DAY);
+  await answered();
+  await page.waitForFunction(() => document.querySelector('.tc.run .tc-disp')?.textContent.startsWith('72:'));
+  assert.equal(await hours('Reading'), 72);
+  assert.equal(await page.locator('.tc.run').count(), 1);
+  assert.equal(await content(page.locator('.dayp .pill')), 'Running total · 1 running');
+  assert.equal(await btn(page, 'Resume Guitar').count(), 1, 'the stopped timer kept its time');
+  assert.equal(await btn(page, 'Start today').count(), 0);
+  assert.equal(await page.getByText('Saved ·').count(), 0);
+  // timers are added, removed and cleared by hand, with no day needed
+  await btn(page, '+ Add timer').click();
+  await text(page, '5 of 15 timers');
+  await page.locator('.rn-f', { has: page.getByLabel('Name for timer 5', { exact: true }) }).getByRole('button', { name: 'Remove' }).click();
+  await text(page, 'Timer 5 leaves this tracker. Its total is not kept.');
+  await page.locator('.dlg').getByRole('button', { name: 'Remove timer' }).click();
+  await text(page, '4 of 15 timers');
+  await page.getByRole('button', { name: 'Clear Guitar' }).click();
+  await btn(page, 'Clear').click();
+  await btn(page, 'Start Guitar').waitFor();
+  await btn(page, 'Start Guitar').click();
+  await page.waitForTimeout(1100);
+  await btn(page, 'Stop Guitar').click();
+  await btn(page, 'Resume Guitar').waitFor();
+
+  // ── its Charts page: what each timer has added up to, no day graphs ──────
+  await page.getByRole('link', { name: 'Charts' }).click();
+  await page.waitForURL(/\/time-track\/lifetime\/charts$/);
+  await text(page, 'Lifetime · charts');
+  assert.equal(await kindOn(page.locator('.thead')), 'Running total');
+  await text(page, 'A Running total saves no days, so there is no day-by-day graph.');
+  await page.locator('.totals .tot.run').waitFor();
+  assert.equal(await page.locator('.totals ol .tot').count(), 4, 'one row per timer');
+  assert.deepEqual(await page.locator('.totals ol .tot-name').allTextContents(), ['Reading', 'Guitar', 'Timer 3', 'Timer 4']);
+  assert.equal(await page.locator('.totals .tot.run').count(), 1);
+  assert.match(await page.locator('.totals .tot.run .tot-v').textContent(), /^72:0\d:\d\d$/);
+  assert.match(await page.locator('.totals .tot.sum .tot-v').textContent(), /^72:0\d:\d\d$/, 'the sum of every timer');
+  assert.equal(await page.locator('.totals .tot.run .tot-bar span').evaluate((el) => el.style.width), '100%', 'the largest fills its bar');
+  assert.equal(await page.locator('.totals ol .tot-bar span').count(), 2, 'a timer at zero draws no bar');
+  assert.equal(await page.locator('.grow, .rseg, .ptog').count(), 0, 'no day graphs and none of their controls');
+  assert.equal(await page.getByText('No saved days yet').count(), 0);
+  await look(page, 'v14-running-total-charts');
+
+  // ── one that saved days while it still had days: they stay readable, under their own heading ──
+  const seeded = spawnSync('uv', ['run', 'python', '-c', SEED_OLD_HABITS, join(scratch, 'views.db')], { cwd: backend, encoding: 'utf8' });
+  assert.equal(seeded.status, 0, seeded.stdout + seeded.stderr);
+  await page.goto(`${app}/time-track/old-habits/charts`);
+  await text(page, 'Old habits · charts');
+  assert.equal(await kindOn(page.locator('.thead')), 'Running total');
+  assert.equal(await page.locator('.totals ol .tot').count(), 2);
+  await text(page, 'Saved days from before it was a Running total');
+  await text(page, 'These days were saved while this tracker still had days.');
+  assert.equal(await page.locator('.gsec.before .tag').first().textContent(), 'Before the change');
+  assert.equal(await page.locator('.gsec.before .grow').count(), 3, 'the Total graph, then one per timer');
+  assert.equal(await page.locator('.grow').count(), 3, 'and they are all inside that section');
+  assert.equal(await page.locator('.grow.total .gdot').count(), 3, 'its three saved days');
+  await text(page, 'a day, over 3 saved days in the last 30 days');
+  await btn(page, 'Previous 7-day median on every chart').click();
+  assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), 4);
+  await btn(page, 'All').click();
+  await text(page, 'in all saved days');
+  await look(page, 'v14-running-total-charts-before');
+  // and it is a Running total from here: at zero, and a press needs no Start today
+  await page.getByRole('link', { name: 'Back to tracker' }).click();
+  await page.waitForURL(/\/time-track\/old-habits$/);
+  await text(page, 'Running total · nothing running');
+  await btn(page, 'Start Piano').click();
+  await text(page, 'Running total · 1 running');
+
+  // a timer removed at 2 am in Pune, still the day before in UTC, is marked with Pune's date
+  await serverAt(Date.parse('2026-12-05T02:00:00+05:30'));
+  await page.reload();
+  await page.locator('.rn-f', { has: page.getByLabel('Name for timer 2', { exact: true }) }).getByRole('button', { name: 'Remove' }).click();
+  await page.locator('.dlg').getByRole('button', { name: 'Remove timer' }).click();
+  await text(page, '1 of 15 timers');
+  await page.getByRole('link', { name: 'Charts' }).click();
+  await text(page, 'Removed Sat 5 Dec. Its saved days stay.');
+
+  // ── its Charts page says why when the totals cannot be read, and when the tracker is gone ──
+  // (its own tab: the failed requests below are the point, so its console is not watched)
+  const other = await page.context().newPage();
+  const cors = { 'access-control-allow-origin': app, 'access-control-allow-credentials': 'true' };
+  let answer = { status: 500, headers: cors, json: { error: 'internal error' } };
+  await other.route(`${api}/time-track/api/trackers/lifetime`, (route) => (answer ? route.fulfill(answer) : route.continue()));
+  await other.goto(`${app}/time-track/lifetime/charts`);
+  await text(other, 'internal error');
+  assert.equal(await other.getByText('Loading…').count(), 0);
+  await look(other, 'v14-running-total-charts-error');
+  answer = null;
+  await other.locator('.totals .tot.run').waitFor();
+  assert.equal(await other.getByText('internal error').count(), 0, 'the next good answer clears it');
+  answer = { status: 401, headers: cors, json: { error: 'not signed in' } };
+  await text(other, 'Your sign-in expired.');
+  assert.equal(await other.locator('.banner').count(), 1);
+  answer = null;
+
+  // ── 2 · Trackers: every row carries its kind as a pill ───────────────────
+  await page.locator('.sp-trail').getByRole('link', { name: 'Trackers' }).click();
+  await text(page, 'Your trackers');
+  const row = (name) => page.locator('.trk', { has: page.locator('.tn', { hasText: name }) });
+  assert.equal(await page.locator('.trk .kind').count(), await page.locator('.trk').count(), 'one on every row');
+  for (const [name, label, cls] of [['Workday', 'Daily log', 'daily'], ['Late night', 'Daily log', 'daily'], ['Lifetime', 'Running total', 'total'], ['Old habits', 'Running total', 'total']]) {
+    assert.equal(await kindOn(row(name)), label, name);
+    assert.equal(await row(name).locator(`.kind.${cls}`).count(), 1, name);
+  }
+  assert.equal(await content(row('Lifetime').locator('.pill')), '1 running');
+  assert.match(await content(row('Workday').locator('.pill')), /^Saved · /);
+  await look(page, 'v2-trackers-kinds');
+
+  // ── a Daily log says so too, on its page and its charts, and still has its day ──
+  await row('Workday').locator('.tn').click();
+  await page.waitForURL(/\/time-track\/workday$/);
+  await text(page, 'Saved · ');
+  assert.equal(await kindOn(page.locator('.thead')), 'Daily log');
+  assert.equal(await page.locator('.thead .kind.daily').count(), 1);
+  assert.equal(await enabled(page, 'Start today'), true);
+  await look(page, 'v10-daily-log-kind');
+  await page.getByRole('link', { name: 'Charts' }).click();
+  await text(page, 'Workday · charts');
+  assert.equal(await kindOn(page.locator('.thead')), 'Daily log');
+  assert.equal(await page.locator('.totals').count(), 0);
+  assert.equal(await page.locator('.grow.total').count(), 1);
+  await look(page, 'v11-charts-daily-log-kind');
+
+  // ── deleting a Running total says its totals go; its Charts page elsewhere says it is gone ──
+  await page.locator('.sp-trail').getByRole('link', { name: 'Trackers' }).click();
+  await row('Lifetime').getByRole('button', { name: 'Delete' }).click();
+  await text(page, 'Lifetime and the totals its timers have added up to are deleted for good, with any days it saved before.');
+  await look(page, 'v9-dialog-delete-running-total');
+  await page.locator('.dlg').getByRole('button', { name: 'Delete tracker' }).click();
+  await row('Lifetime').waitFor({ state: 'detached' });
+  await text(other, 'No such tracker.');
+  assert.equal(await other.getByText('Loading…').count(), 0);
+  assert.equal(await other.locator('.totals').count(), 0);
+
+  await page.context().close();
+  await dev('/__dev/session', { signed_in: false });
+  assert.deepEqual(errors, []);
+});

@@ -9,7 +9,7 @@
  */
 import { recordServerTime } from './clock.ts';
 import type { DayStamp } from './zones.ts';
-import type { HistoryResponse, Me, TrackerResponse, TrackersResponse } from './types.ts';
+import type { HistoryResponse, Kind, Me, TrackerResponse, TrackersResponse } from './types.ts';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
 export const BASE_PATH = '/time-track';
@@ -62,7 +62,7 @@ const e = encodeURIComponent;
 
 export const getMe = () => request<Me>('GET', '/me');
 export const listTrackers = () => request<TrackersResponse>('GET', '/trackers');
-export const createTracker = (name: string, timers: number) => request<TrackerResponse>('POST', '/trackers', { name, timers });
+export const createTracker = (name: string, timers: number, kind: Kind) => request<TrackerResponse>('POST', '/trackers', { name, timers, kind });
 export const getTracker = (slug: string) => request<TrackerResponse>('GET', `/trackers/${e(slug)}`);
 export const deleteTracker = (slug: string) => request<void>('DELETE', `/trackers/${e(slug)}`);
 export const getHistory = (slug: string) => request<HistoryResponse>('GET', `/trackers/${e(slug)}/history`);
@@ -79,7 +79,9 @@ export const timerAction = (slug: string, id: number, action: 'start' | 'stop' |
   request<TrackerResponse>('POST', `/trackers/${e(slug)}/timers/${id}/${action}`, { pressed_at_ms: pressedAt });
 export const addTimer = (slug: string) => request<TrackerResponse>('POST', `/trackers/${e(slug)}/timers`);
 export const renameTimer = (slug: string, id: number, name: string) => request<TrackerResponse>('PATCH', `/trackers/${e(slug)}/timers/${id}`, { name });
-export const removeTimer = (slug: string, id: number) => request<TrackerResponse>('DELETE', `/trackers/${e(slug)}/timers/${id}`);
+/** `date` is the browser's local date, which a Running total marks the removed timer with; a Daily log uses its day's. */
+export const removeTimer = (slug: string, id: number, date?: string) =>
+  request<TrackerResponse>('DELETE', `/trackers/${e(slug)}/timers/${id}`, date === undefined ? undefined : { date });
 
 /**
  * Sign out. Access's logout endpoint has no return target, so it is called in the background

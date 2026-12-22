@@ -2,9 +2,10 @@
 
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { hoursToFit, previousTip } from '../../lib/charts';
-import { displayPieces, dur } from '../../lib/format';
-import { elapsedAt, isRunning, MAX_TIMERS, type CardMode, type Pill as PillT } from '../../lib/views';
-import type { Timer } from '../../lib/types';
+import { displayPieces, dur, timeParts } from '../../lib/format';
+import { kindInfo } from '../../lib/kinds';
+import { elapsedAt, isRunning, MAX_TIMERS, runningTotals, type CardMode, type Pill as PillT } from '../../lib/views';
+import type { Kind, Timer } from '../../lib/types';
 
 export const TrashIcon = () => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -23,6 +24,23 @@ export function Pill({ pill, small }: { pill: PillT; small?: boolean }) {
     <span className={`pill${pill.tone ? ` ${pill.tone}` : ''}${small ? ' small' : ''}`}>
       <span className="dot" />
       {pill.text}
+    </span>
+  );
+}
+
+/**
+ * A tracker's kind, beside its name on the Trackers list, the tracker page and the Charts
+ * page. The words and the icon (a calendar day, a sum) say which; the colour only repeats it.
+ */
+export function KindBadge({ kind }: { kind: Kind | undefined }) {
+  const k = kindInfo(kind);
+  const total = k.value === 'running_total';
+  return (
+    <span className={`kind ${total ? 'total' : 'daily'}`} title={k.about}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {total ? <path d="M12 3.5H4.5L8.5 8l-4 4.5H12" /> : <path d="M2.5 4.5h11v9h-11zM2.5 7.5h11M5.5 2.5v3M10.5 2.5v3" />}
+      </svg>
+      {k.label}
     </span>
   );
 }
@@ -186,6 +204,34 @@ export function RenameGrid({
           <button type="button" className="btn ghost sm" onClick={onDeleteNames}>Delete names</button>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * A Running total's Charts page: what each timer has added up to so far, with a bar for how
+ * it compares with the largest, and the sum of them all on top. Ticks while a timer runs.
+ */
+export function RunningTotals({ timers, clock }: { timers: Timer[]; clock: () => number }) {
+  useTick(timers.some(isRunning), 1000);
+  const { sum, rows } = runningTotals(timers, clock());
+  return (
+    <div className="card totals">
+      <div className="tot sum">
+        <span className="tot-name">Total · every timer</span>
+        <span className="tot-v">{timeParts(sum).main}</span>
+      </div>
+      <ol>
+        {rows.map((r, i) => (
+          <li className={`tot${r.running ? ' run' : ''}`} key={r.id}>
+            <span className="tc-no">{i + 1}</span>
+            <span className="tot-name">{r.title}</span>
+            {r.running && <span className="tag running">Running</span>}
+            <span className="tot-v">{timeParts(r.ms).main}</span>
+            <span className="tot-bar" aria-hidden="true">{r.ms > 0 && <span style={{ width: `${(r.share * 100).toFixed(1)}%` }} />}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

@@ -4,12 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../../lib/api';
 import { serverNow } from '../../lib/clock';
 import { dateLabel, plural } from '../../lib/format';
+import { isTotal } from '../../lib/kinds';
 import { chartsHref, homeHref, slugOf } from '../../lib/paths';
-import { cardClock, cardMode, dayPanel, RENAME_HINT, settled, trackerView, type DayButton } from '../../lib/views';
-import { dayStamp } from '../../lib/zones';
+import { cardClock, cardMode, dayPanel, RENAME_HINT, settled, totalPanel, trackerView, type DayButton } from '../../lib/views';
+import { browserZone, dayStamp, localDate } from '../../lib/zones';
 import { ConfirmDialog } from '../components/Dialog';
 import Masthead from '../components/Masthead';
-import { ChartIcon, ControlBar, Pill, RenameGrid, TimerCard, useTick } from '../components/parts';
+import { ChartIcon, ControlBar, KindBadge, Pill, RenameGrid, TimerCard, useTick } from '../components/parts';
 import { useTracker } from '../components/useTracker';
 
 type Confirm =
@@ -31,10 +32,11 @@ function DayButtonCell({ cls, label, b, onClick }: { cls: string; label: string;
 }
 
 /**
- * The tracker page: /time-track/<slug>. What it shows depends on its day (views 4, 7 and 10);
- * every value comes from the server's start and stop times, so every device signed in to the
- * account shows the same times, ticking. At the day's end it shows the day saved and every
- * timer at zero, without a reload.
+ * The tracker page: /time-track/<slug>. What a Daily log shows depends on its day (views 4, 7
+ * and 10); every value comes from the server's start and stop times, so every device signed in
+ * to the account shows the same times, ticking. At the day's end it shows the day saved and
+ * every timer at zero, without a reload. A Running total has no day: its timers always work,
+ * and in place of the day panel it says what it is. The kind stands beside the name.
  */
 export default function TrackerPage() {
   const [slug, setSlug] = useState<string | null | undefined>(undefined);
@@ -86,7 +88,8 @@ export default function TrackerPage() {
   const tracker = settled(answered, now);
   const view = trackerView(tracker, now);
   const mode = cardMode(view);
-  const panel = dayPanel(tracker, now);
+  const total = isTotal(tracker);
+  const panel = total ? null : dayPanel(tracker, now);
   const day = tracker.open_day;
   const ts = tracker.timers;
   const tname = (id: number) => {
@@ -104,13 +107,14 @@ export default function TrackerPage() {
     setConfirm(null);
     if (c.kind === 'clear') void run((at) => api.timerAction(s, c.id, 'clear', at));
     else if (c.kind === 'clear-all') void run((at) => api.trackerAction(s, 'clear-all', at));
-    else if (c.kind === 'remove') void run(() => api.removeTimer(s, c.id));
+    else if (c.kind === 'remove') void run(() => api.removeTimer(s, c.id, total ? localDate(serverNow(), browserZone()) : undefined));
     else void run(() => api.discardDay(s));
   };
 
   const confirmBody = (c: NonNullable<Confirm>): [string, string] => {
     if (c.kind === 'clear') return [`${tname(c.id)} goes back to 00:00:00.0.`, 'Clear'];
     if (c.kind === 'clear-all') return ['Every timer goes back to 00:00:00.0.', 'Clear all'];
+    if (c.kind === 'remove' && total) return [`${tname(c.id)} leaves this tracker. Its total is not kept. Any days it saved before stay on the Charts page, marked removed.`, 'Remove timer'];
     if (c.kind === 'remove') return [`${tname(c.id)} leaves this tracker. Today’s time on it is not kept. Its saved days stay on the Charts page, marked removed.`, 'Remove timer'];
     return [`${day ? dateLabel(day.date, true) : 'This day'} is deleted for good. It never reaches History or the Charts page.`, 'Discard last day'];
   };
@@ -139,20 +143,28 @@ export default function TrackerPage() {
       {error && <div className="banner" role="alert">{error}<button type="button" className="linkbtn" onClick={clearError}>Dismiss</button></div>}
       <div className="thead">
         <h2>{tracker.name}</h2>
+        <KindBadge kind={tracker.kind} />
         <span className="meta">{plural(ts.length, 'timer')}</span>
         <div className="right">
           <a className="btn ghost sm" href={chartsHref(s)}><ChartIcon /> Charts</a>
         </div>
       </div>
-      <div className="card dayp">
-        <div className="dstat"><Pill pill={panel.pill} /></div>
-        <p className="dexp">{panel.explain}</p>
-        <div className="dbtns">
-          <DayButtonCell cls="go" label="Start today" b={panel.start} onClick={onStartToday} />
-          <DayButtonCell cls="" label="Save last day" b={panel.save} />
-          <DayButtonCell cls="ghost dangertext" label="Discard last day" b={panel.discard} onClick={() => setConfirm({ kind: 'discard' })} />
+      {panel ? (
+        <div className="card dayp">
+          <div className="dstat"><Pill pill={panel.pill} /></div>
+          <p className="dexp">{panel.explain}</p>
+          <div className="dbtns">
+            <DayButtonCell cls="go" label="Start today" b={panel.start} onClick={onStartToday} />
+            <DayButtonCell cls="" label="Save last day" b={panel.save} />
+            <DayButtonCell cls="ghost dangertext" label="Discard last day" b={panel.discard} onClick={() => setConfirm({ kind: 'discard' })} />
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="card dayp totalp">
+          <div className="dstat"><Pill pill={totalPanel(tracker).pill} /></div>
+          <p className="dexp">{totalPanel(tracker).explain}</p>
+        </div>
+      )}
       <ControlBar
         timers={ts}
         mode={mode}

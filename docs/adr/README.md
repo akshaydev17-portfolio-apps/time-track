@@ -13,6 +13,7 @@ mark it superseded and link the record that replaces it.
 | --- | --- | --- | --- |
 | Charts: previous 7-day median line and its toggles | [001 Previous-week median line](001-previous-week-median-line/001-previous-week-median-line.md) | Accepted | 2026-12-14 |
 | Charts: markers and a hover readout for the previous 7-day median line | [001.1 Median line markers and readout](001-previous-week-median-line/001.1-median-line-markers-and-readout.md) | Accepted | 2026-12-21 |
+| Trackers: a kind, Daily log or Running total, chosen at creation | [002 Tracker kind](002-tracker-kind/002-tracker-kind.md) | Accepted | 2026-12-22 |
 
 ## By milestone
 
@@ -20,4 +21,4 @@ The repository has no milestones yet. Records made outside a milestone are liste
 
 | Milestone | Records |
 | --- | --- |
-| none | [001](001-previous-week-median-line/001-previous-week-median-line.md), [001.1](001-previous-week-median-line/001.1-median-line-markers-and-readout.md) |
+| none | [001](001-previous-week-median-line/001-previous-week-median-line.md), [001.1](001-previous-week-median-line/001.1-median-line-markers-and-readout.md), [002](002-tracker-kind/002-tracker-kind.md) |

@@ -2,8 +2,15 @@
 
 Time Track: multi-timer day tracker at akshayprabhakant.com/time-track (Cloudflare Worker + D1, Access sign-in).
 
-- A **Tracker** holds 1 to 15 **Timers**. **Start today** opens a **Day** for today's date,
-  stamped with the date and time zone where it was pressed; one day per date.
+- A **Tracker** holds 1 to 15 **Timers** and has a **kind**, chosen from a dropdown when it
+  is created: **Daily log** or **Running total**. It is fixed after that: no page and no API
+  route changes it. The kind shows as a pill beside the tracker's name on its page, on its
+  Charts page and on the Trackers list.
+- **Running total**: no days. Its timers keep adding up until you clear them; there is no
+  Start today, and nothing stops, saves or resets them. Its Charts page shows each timer's
+  total, and below that any days it saved before it became a Running total.
+- **Daily log**: **Start today** opens a **Day** for today's date, stamped with the date and
+  time zone where it was pressed; one day per date. The next two points are about it.
 - That **Open day** lasts exactly 24 hours from the moment it started, whatever the clock
   read then (start at 11:59 pm, and it ends at 11:59 pm the next day). At its end it closes
   itself: every running timer stops at the end, the day is saved into **History** and onto
@@ -25,6 +32,7 @@ Time Track: multi-timer day tracker at akshayprabhakant.com/time-track (Cloudfla
   refuse unless Cloudflare Access guards the app (`.github/scripts/access_check.py`).
 
 Setup, the Access split and local development: [docs/deploy.md](docs/deploy.md).
+Decisions, with the options rejected: [docs/adr](docs/adr/README.md).
 
 ## Tests
 

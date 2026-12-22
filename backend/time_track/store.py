@@ -8,11 +8,20 @@ is a round trip to the database, so the tracker page's state is read in one batc
 Every read of a tracker closes its day if the day's window has ended (``close_ended_days``),
 in the same batch, so no request ever sees a day past its end: what the day saved does not
 depend on any tab being open when it ended.
+
+That holds for a Daily log (``trackers.kind``). A Running total has no day: nothing here ever
+closes, saves or resets it. Its timers' times sit in the same two tables as an open day's
+(``open_days`` holds one row for it, saying since when it has been adding up, and
+``open_day_timers`` each timer's time), so every timer write below serves both kinds; the row's
+date, zone and end mean nothing for it and are never read. That row is made the first time it
+is needed (``ensure_total_statements``).
 """
 
 from __future__ import annotations
 
-_TRACKER = "SELECT id, user_id, slug, name, last_outcome FROM trackers"
+from .rules import DAY_MS, utc_date
+
+_TRACKER = "SELECT id, user_id, slug, name, kind, last_outcome FROM trackers"
 
 
 def is_unique_violation(error: BaseException) -> bool:
@@ -37,7 +46,7 @@ async def tracker_summaries(db, user_id: int, now_ms: int) -> list[dict]:
     """One row per tracker, oldest first, with what its list row shows, after closing every
     one of the user's days that has ended."""
     results = await db.batch([*close_ended_days(db, _USER_TRACKERS, (user_id,), now_ms), db.prepare(
-        """SELECT tr.id, tr.slug, tr.name, tr.last_outcome,
+        """SELECT tr.id, tr.slug, tr.name, tr.kind, tr.last_outcome,
                   (SELECT COUNT(*) FROM timers t WHERE t.tracker_id = tr.id AND t.removed_on IS NULL) AS timer_count,
                   od.date AS open_date, od.tz AS open_tz, od.day_end_ms AS open_end_ms,
                   (SELECT COUNT(*) FROM open_day_timers o
@@ -56,9 +65,11 @@ async def taken_slugs(db, user_id: int) -> set[str]:
     return {r["slug"] for r in rows}
 
 
-async def create_tracker(db, user_id: int, slug: str, name: str, count: int, now_ms: int) -> None:
+async def create_tracker(db, user_id: int, slug: str, name: str, kind: str, count: int, now_ms: int) -> None:
     await db.batch([
-        db.prepare("INSERT INTO trackers (user_id, slug, name, created_at_ms) VALUES (?, ?, ?, ?)").bind(user_id, slug, name, now_ms),
+        db.prepare(
+            "INSERT INTO trackers (user_id, slug, name, kind, created_at_ms) VALUES (?, ?, ?, ?, ?)"
+        ).bind(user_id, slug, name, kind, now_ms),
         *[
             db.prepare(
                 "INSERT INTO timers (tracker_id, position, name) "
@@ -80,6 +91,7 @@ async def delete_tracker(db, tracker_id: int) -> None:
 
 _ID = "(SELECT id FROM trackers WHERE user_id = ? AND slug = ?)"
 _USER_TRACKERS = "(SELECT id FROM trackers WHERE user_id = ?)"
+_DAILY_LOGS = "(SELECT id FROM trackers WHERE kind = 'daily_log')"
 _LATEST_SAVED = f"(SELECT id FROM history_days WHERE tracker_id = {_ID} ORDER BY saved_at_ms DESC, id DESC LIMIT 1)"
 
 
@@ -164,13 +176,16 @@ def close_ended_days(db, trackers: str, params: tuple, now_ms: int) -> list:
     go into History (saved at ``day_end_ms``), and the open day is deleted, so the tracker
     shows every timer at zero until the next Start today.
 
+    Only a Daily log has a day to close: every statement leaves a Running total alone, whatever
+    its row in ``open_days`` holds.
+
     Every statement is guarded by the day having ended, and the batch is one transaction, so
     this is idempotent: a request that arrives after another closed the day changes nothing.
     One saved day per date: a date already in History is never saved twice (Start today refuses
     such a date, so only a race could open one), and that day's values are matched by its
     start too, so they can never land on another day of the same date.
     """
-    ended = f"d.tracker_id IN {trackers} AND d.day_end_ms <= ?"
+    ended = f"d.tracker_id IN {trackers} AND d.day_end_ms <= ? AND d.tracker_id IN {_DAILY_LOGS}"
     return [
         db.prepare(
             f"""INSERT INTO history_days (tracker_id, date, tz, tz_label, day_start_ms, day_end_ms, started_at_ms, saved_at_ms)
@@ -193,7 +208,9 @@ def close_ended_days(db, trackers: str, params: tuple, now_ms: int) -> list:
         db.prepare(
             f"UPDATE trackers SET last_outcome = 'saved' WHERE id IN (SELECT d.tracker_id FROM open_days d WHERE {ended})"
         ).bind(*params, now_ms),
-        db.prepare(f"DELETE FROM open_days WHERE tracker_id IN {trackers} AND day_end_ms <= ?").bind(*params, now_ms),
+        db.prepare(
+            f"DELETE FROM open_days WHERE tracker_id IN {trackers} AND day_end_ms <= ? AND tracker_id IN {_DAILY_LOGS}"
+        ).bind(*params, now_ms),
     ]
 
 
@@ -224,18 +241,52 @@ def start_day_statements(db, tracker_id: int, stamp: dict, now_ms: int) -> list:
     ]
 
 
+def ensure_total_statements(db, user_id: int, slug: str, now_ms: int) -> list:
+    """Give a Running total the rows its timers' times live in, where it lacks them: its one
+    ``open_days`` row and an ``open_day_timers`` row at zero for each current timer. They change
+    nothing for a Daily log, and nothing for a Running total that already has them, so they go
+    in front of every timer write and cost no round trip of their own.
+
+    The ``open_days`` row is stamped with the UTC date and a 24-hour window from now, a
+    well-formed day, though none of that is read for a Running total. A new timer row's last
+    change is the tracker's creation, so the press that follows is stamped at its own time."""
+    return [
+        db.prepare(
+            "INSERT INTO open_days (tracker_id, date, tz, tz_label, day_start_ms, day_end_ms, started_at_ms) "
+            "SELECT tr.id, ?, 'UTC', 'UTC', ?, ?, ? FROM trackers tr "
+            "WHERE tr.user_id = ? AND tr.slug = ? AND tr.kind = 'running_total' "
+            "AND NOT EXISTS (SELECT 1 FROM open_days d WHERE d.tracker_id = tr.id)"
+        ).bind(utc_date(now_ms), now_ms, now_ms + DAY_MS, now_ms, user_id, slug),
+        db.prepare(
+            "INSERT INTO open_day_timers (timer_id, tracker_id, changed_at_ms) "
+            "SELECT t.id, t.tracker_id, tr.created_at_ms FROM timers t JOIN trackers tr ON tr.id = t.tracker_id "
+            "WHERE tr.user_id = ? AND tr.slug = ? AND tr.kind = 'running_total' AND t.removed_on IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM open_day_timers o WHERE o.timer_id = t.id)"
+        ).bind(user_id, slug),
+    ]
+
+
 # ── timer writes, one statement each for ``read_state`` ─────────────────────
 #
 # Each is scoped by (user, slug) and guarded in SQL, so it changes nothing unless the rule
-# holds at the moment it runs: a timer starts only while its day is live (its window has not
-# ended). Each is stamped with ``at``, the press time (``rules.press_time``), on every timer
-# whose last change (``changed_at_ms``) is not later than it, and with the server's clock on
-# any other; a Stop never counts past the day's end.
+# holds at the moment it runs: a Daily log's timer starts only while its day is live (its
+# window has not ended); a Running total's always may. Each is stamped with ``at``, the press
+# time (``rules.press_time``), on every timer whose last change (``changed_at_ms``) is not
+# later than it, and with the server's clock on any other; a Daily log's Stop never counts
+# past the day's end, and a Running total has no end to stop at.
 
-_LIVE_DAY = "EXISTS (SELECT 1 FROM open_days d WHERE d.tracker_id = open_day_timers.tracker_id AND ? < d.day_end_ms)"
+_LIVE_DAY = (
+    "EXISTS (SELECT 1 FROM open_days d JOIN trackers k ON k.id = d.tracker_id "
+    "WHERE d.tracker_id = open_day_timers.tracker_id AND (k.kind = 'running_total' OR ? < d.day_end_ms))"
+)
 _AT = "(CASE WHEN changed_at_ms <= ? THEN ? ELSE ? END)"
 _START = f"running_since_ms = {_AT}, changed_at_ms = {_AT}"
-_DAY_END = "(SELECT d.day_end_ms FROM open_days d WHERE d.tracker_id = open_day_timers.tracker_id)"
+#: The latest moment a Stop may count to: the day's end, or for a Running total no moment at all.
+_NO_END = 9223372036854775807
+_DAY_END = (
+    f"(SELECT CASE WHEN k.kind = 'running_total' THEN {_NO_END} ELSE d.day_end_ms END "
+    "FROM open_days d JOIN trackers k ON k.id = d.tracker_id WHERE d.tracker_id = open_day_timers.tracker_id)"
+)
 _STOP = (
     f"acc_ms = acc_ms + MAX(0, MIN({_AT}, {_DAY_END}) - running_since_ms), running_since_ms = NULL, changed_at_ms = {_AT}"
 )
@@ -307,7 +358,8 @@ _CURRENT_COUNT = "(SELECT COUNT(*) FROM timers c WHERE c.tracker_id = ? AND c.re
 
 
 async def add_timer(db, tracker_id: int, cap: int, now_ms: int) -> bool:
-    """Add a timer at zero to the open day. False, with nothing written, when the tracker
+    """Add a timer at zero to the open day (or to a Running total, whose rows
+    ``ensure_total_statements`` has made). False, with nothing written, when the tracker
     already holds ``cap``: the new timer gets no position and the batch fails."""
     try:
         await db.batch([
@@ -329,8 +381,9 @@ async def add_timer(db, tracker_id: int, cap: int, now_ms: int) -> bool:
 
 
 async def remove_timer(db, tracker_id: int, timer_id: int, removed_on: str) -> None:
-    """Drop the timer and its time today. One with saved days stays, marked removed, so its
-    graph stays on the Charts page; one without is deleted. The last timer always stays."""
+    """Drop the timer and its unsaved time (the open day's, or a Running total's). One with
+    saved days stays, marked removed, so its graph stays on the Charts page; one without is
+    deleted. The last timer always stays."""
     await db.batch([
         db.prepare(
             f"DELETE FROM open_day_timers WHERE tracker_id = ? AND timer_id = ? AND {_CURRENT_COUNT} > 1"
