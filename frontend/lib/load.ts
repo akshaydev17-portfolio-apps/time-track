@@ -2,9 +2,10 @@
  * What a tracker page knows about its tracker, and how each server answer moves it.
  *
  * Two kinds of answers arrive: a poll (the page asking for changes made elsewhere) and a
- * change (one button press). `error` is a change the server refused and stays until it is
- * dismissed or a change succeeds; `pollError` is a poll that failed and goes with the next
- * poll that succeeds, so a laptop waking before its network is back clears itself.
+ * change (one button press). `error` is a change the server refused (unless it was sent
+ * `quiet`, see changeFailed) and stays until it is dismissed or a change succeeds; `pollError`
+ * is a poll that failed and goes with the next poll that succeeds, so a laptop waking before
+ * its network is back clears itself.
  *
  * A timer press shows at once: it is kept as `pending` (its action and the server time it was
  * pressed at) and `tracker` is the last server answer (`base`) with every pending press applied.

@@ -210,6 +210,7 @@ reopen any.
   signed-out page; on a signed-in tracker a past day adjusted and its Charts readouts and
   previous 7-day median before and after, the open day, the below-zero refusal from the page
   and from the server, Undo, a running timer, a Running total, and a signed-out write turned
-  away.
+  away; and the form keeping its chosen day and timer, a reply that never came, and saved days
+  that did not load.
 - The migration applied with `wrangler d1 migrations apply --local` to a D1 seeded with
   synthetic trackers; quoted in the pull request that added this record.
