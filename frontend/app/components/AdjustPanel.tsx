@@ -10,7 +10,7 @@ import type { HistoryResponse, Tracker, TrackerResponse } from '../../lib/types'
 import { browserZone } from '../../lib/zones';
 
 type Run = (call: (at: number) => Promise<TrackerResponse>, action?: undefined, quiet?: boolean) => Promise<api.ApiError | null>;
-type Note = { ok: boolean; text: string } | null;
+type Note = { ok: boolean; text: string; belowZero?: boolean } | null;
 
 /**
  * Adjust time: the signed-in owner adds time to one timer or takes time off it, by hand.
@@ -71,6 +71,11 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
     if (day) setDayKey(day.date ?? '');
     if (timer) setTimerId(timer.id);
   };
+  const chooseSign = (next: Sign) => {
+    pinTarget();
+    setSign(next);
+    if (note?.belowZero) setNote(null);
+  };
   const releaseTarget = () => {
     setDayKey(null);
     setTimerId(null);
@@ -94,7 +99,7 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
     const failed = await run(call, undefined, true);
     setBusy(false);
     if (failed?.signedOut || failed?.status === 401) return; // the page says the sign-in expired
-    setNote(failed ? { ok: false, text: failed.status === 0 ? NO_ANSWER_NOTE : failed.message } : { ok: true, text: done });
+    setNote(failed ? { ok: false, text: failed.status === 0 ? NO_ANSWER_NOTE : failed.message, belowZero: failed.code === 'below_zero' } : { ok: true, text: done });
     if (!failed) {
       setHours('');
       setMinutes('');
@@ -181,8 +186,8 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
                 <div className="fld adj-sign">
                   <span className="flab" id={`${uid}-sign`}>Add or subtract</span>
                   <div className="rseg" role="group" aria-labelledby={`${uid}-sign`}>
-                    <button type="button" aria-pressed={sign === 'add'} onClick={() => { pinTarget(); setSign('add'); }}>+ Add</button>
-                    <button type="button" aria-pressed={sign === 'subtract'} onClick={() => { pinTarget(); setSign('subtract'); }}>− Subtract</button>
+                    <button type="button" aria-pressed={sign === 'add'} onClick={() => chooseSign('add')}>+ Add</button>
+                    <button type="button" aria-pressed={sign === 'subtract'} onClick={() => chooseSign('subtract')}>− Subtract</button>
                   </div>
                 </div>
                 <div className="fld adj-n">
@@ -218,7 +223,7 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
                   </span>
                 </p>
               )}
-              {note && note.text !== blocked && (
+              {note && !(note.belowZero && blocked) && (
                 <p className={`why ${note.ok ? 'good' : 'bad'}`} role={note.ok ? 'status' : 'alert'}>{note.text}</p>
               )}
               {blocked && <p className="why bad" role="alert">{blocked}</p>}

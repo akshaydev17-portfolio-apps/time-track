@@ -1198,6 +1198,7 @@ test('adjust time: the form never moves to another day or timer, and says when a
   await look(page, 'v14-adjust-no-answer');
   await page.unroute(`${steady}/timers/${bath}/adjust`);
   await panel.getByRole('button', { name: '+ Add', exact: true }).click();
+  await said('alert', 'No answer from Time Track, so that change may have gone through.');
   await hoursField.fill('');
   await minutesField.fill('15');
 
@@ -1242,6 +1243,33 @@ test('adjust time: the form never moves to another day or timer, and says when a
   await now('00:20:00');
   assert.equal(await saved('2026-12-09', bath), 15 * 60000);
 
+  // a running timer lost time on another device before this page heard: once it hears, the
+  // server's refusal gives way to the page's own, which keeps up with the clock
+  await btn(page, 'Resume Bath').click();
+  await page.locator('.tc.run').waitFor();
+  let release;
+  const held = new Promise((r) => (release = r));
+  await page.route(steady, async (route) => {
+    if (route.request().method() === 'GET') await held;
+    await route.continue();
+  });
+  await elsewhere('POST', `/timers/${bath}/adjust`, { delta_ms: -15 * 60000, date: '2026-12-10' });
+  await panel.getByRole('button', { name: '− Subtract', exact: true }).click();
+  await minutesField.fill('10');
+  await apply.click();
+  await said('alert', /Bath has 00:05:\d\d, so 10 m cannot be taken off it\./);
+  const refusal = await panel.getByRole('alert').textContent();
+  release();
+  await page.unroute(steady);
+  await now('00:05:');
+  await page.waitForFunction((old) => ![...document.querySelectorAll('.adj [role="alert"]')].some((el) => el.textContent === old), refusal, { timeout: 15000 });
+  assert.equal(await panel.getByRole('alert').count(), 1);
+  // adding instead fits, so nothing is left of the refusal
+  await panel.getByRole('button', { name: '+ Add', exact: true }).click();
+  assert.equal(await panel.getByRole('alert').count(), 0);
+  assert.equal(await apply.isEnabled(), true);
+  await minutesField.fill('');
+
   // that day is discarded: opened again, the form is on the latest saved day, with no complaint
   await btn(page, 'Discard last day').click();
   await page.locator('.dlg').getByRole('button', { name: 'Discard last day' }).click();
@@ -1253,5 +1281,8 @@ test('adjust time: the form never moves to another day or timer, and says when a
 
   await page.context().close();
   await dev('/__dev/session', { signed_in: false });
-  assert.deepEqual(errors.splice(0).filter((e) => !/Failed to load resource: net::ERR_FAILED$/.test(e)), []);
+  // the requests this test cut off, and the one refusal it asked the server for
+  const logged = errors.splice(0).filter((e) => !/Failed to load resource: net::ERR_FAILED$/.test(e));
+  assert.equal(logged.length, 1, logged.join('\n'));
+  assert.match(logged[0], /status of 409 \(Conflict\)$/);
 });
