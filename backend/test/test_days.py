@@ -342,7 +342,9 @@ def test_migration_gives_a_day_already_open_the_window_from_its_own_start():
     started_at = at(PUNE, "2026-11-15T20:00")
     _open_old_day(db, "fresh", started_at, None)
     _open_old_day(db, "stale", at(PUNE, "2026-11-15T07:00"), at(PUNE, "2026-11-15T09:00"))
-    db.executescript((MIGRATIONS / "0003_day_window.sql").read_text())
+    for migration in sorted(MIGRATIONS.glob("*.sql")):  # 0003, then every migration since
+        if migration.name >= "0003":
+            db.executescript(migration.read_text())
     c = Client(db, now_ms=at(PUNE, "2026-11-16T08:00"))
     # opened 20:00 on the 15th: open until 20:00 on the 16th, not midnight
     fresh = c.tracker("fresh")

@@ -8,9 +8,9 @@ import { chartsHref, newHref, trackerHref } from '../../lib/paths';
 import type { TrackerSummary } from '../../lib/types';
 import { listPill } from '../../lib/views';
 import { ConfirmDialog } from './Dialog';
-import { ChartIcon, Pill, useTick } from './parts';
+import { ChartIcon, KindBadge, Pill, useTick } from './parts';
 
-/** Trackers (view 2): each row's day state, its chart icon and Delete; New tracker on top. */
+/** Trackers (view 2): each row's kind and state, its chart icon and Delete; New tracker on top. */
 export default function TrackersList({ initial, onError }: { initial: TrackerSummary[]; onError: (e: unknown) => void }) {
   const [rows, setRows] = useState(initial);
   const [deleting, setDeleting] = useState<TrackerSummary | null>(null);
@@ -37,7 +37,10 @@ export default function TrackersList({ initial, onError }: { initial: TrackerSum
           {rows.map((t) => (
             <li className="card trk" key={t.slug}>
               <div className="trk-main">
-                <a className="tn" href={trackerHref(t.slug)}>{t.name}</a>
+                <div className="trk-h">
+                  <a className="tn" href={trackerHref(t.slug)}>{t.name}</a>
+                  <KindBadge kind={t.kind} />
+                </div>
                 <div className="tm">{plural(t.timer_count, 'timer')}</div>
                 <div className="ts"><Pill pill={listPill(t, now)} /></div>
               </div>

@@ -58,6 +58,7 @@ ROUTES = [
     ("GET", r"/trackers", lambda db, u, m, b, n: T.list_trackers(db, u, n)),
     ("POST", r"/trackers", lambda db, u, m, b, n: T.create_tracker(db, u, _object(b), n)),
     ("GET", rf"/trackers/{SLUG}", lambda db, u, m, b, n: T.get_tracker(db, u, m["slug"], n)),
+    ("PATCH", rf"/trackers/{SLUG}", lambda db, u, m, b, n: T.change_tracker(db, u, m["slug"], _object(b))),
     ("DELETE", rf"/trackers/{SLUG}", lambda db, u, m, b, n: T.delete_tracker(db, u, m["slug"])),
     ("GET", rf"/trackers/{SLUG}/history", lambda db, u, m, b, n: T.get_history(db, u, m["slug"], n)),
     ("POST", rf"/trackers/{SLUG}/start-today", lambda db, u, m, b, n: T.start_today(db, u, m["slug"], _object(b), n)),

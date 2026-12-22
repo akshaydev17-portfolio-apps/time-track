@@ -6,14 +6,18 @@
  *   v7  an open day: everything works, until 24 hours after it started
  *   v10 after the day ended and saved itself: every timer at zero, greyed, until Start today
  *
+ * Those are a Daily log's. A Running total (lib/kinds.ts) has no day and one view, `total`:
+ * everything works, always, and nothing closes or resets it.
+ *
  * A day closes itself at its end (backend store.close_ended_days); `settled` shows that at the
  * end moment, before the server's next answer arrives.
  */
 import { clockTime, momentLabel } from './zones.ts';
 import { dateLabel, untilLabel } from './format.ts';
+import { isTotal } from './kinds.ts';
 import type { Timer, Tracker, TrackerSummary } from './types.ts';
 
-export type View = 'v4' | 'v7' | 'v10';
+export type View = 'v4' | 'v7' | 'v10' | 'total';
 export type CardMode = 'live' | 'grey';
 
 export const isRunning = (t: Timer) => t.running_since_ms !== null;
@@ -22,11 +26,12 @@ export const elapsedAt = (t: Timer, nowMs: number) => t.acc_ms + (t.running_sinc
 
 /**
  * The tracker as it stands at `nowMs`. A day whose end has come has closed itself, as the
- * server closes it on its next request: saved, and every timer back at zero.
+ * server closes it on its next request: saved, and every timer back at zero. A Running total
+ * has no day to end, so it is always as the server answered it.
  */
 export function settled(t: Tracker, nowMs: number): Tracker {
   const day = t.open_day;
-  if (!day || nowMs < day.day_end_ms) return t;
+  if (isTotal(t) || !day || nowMs < day.day_end_ms) return t;
   return {
     ...t,
     phase: null,
@@ -44,13 +49,14 @@ export const cardClock = (t: Tracker, now: () => number) => {
 };
 
 export function trackerView(tracker: Tracker, nowMs: number): View {
+  if (isTotal(tracker)) return 'total';
   const t = settled(tracker, nowMs);
   if (t.open_day) return 'v7';
   return t.last_outcome === 'saved' && t.saved_day ? 'v10' : 'v4';
 }
 
 export function cardMode(view: View): CardMode {
-  return view === 'v7' ? 'live' : 'grey';
+  return view === 'v7' || view === 'total' ? 'live' : 'grey';
 }
 
 export type Pill = { tone: '' | 'live' | 'ok' | 'warn'; text: string };
@@ -104,8 +110,30 @@ export function dayPanel(tracker: Tracker, nowMs: number): Panel {
   };
 }
 
+/** A Running total's panel on the tracker page: what it is, and that nothing ends it. */
+export function totalPanel(tracker: Tracker): { pill: Pill; explain: string } {
+  const rc = runningCount(tracker.timers);
+  return {
+    pill: { tone: rc ? 'live' : 'ok', text: `Running total · ${rc ? `${rc} running` : 'nothing running'}` },
+    explain: 'These timers keep adding up, on the server, so every device shows the same. There is no Start today and no 24-hour day: nothing stops, saves or resets them for you. Clear a timer to start its total again.',
+  };
+}
+
+export type TotalRow = { id: number; title: string; ms: number; running: boolean; /** Its time as a share of the largest, 0 to 1. */ share: number };
+
+/** What each timer of a Running total has added up to at `nowMs`, and the sum of them all. */
+export function runningTotals(timers: Timer[], nowMs: number): { sum: number; rows: TotalRow[] } {
+  const ms = timers.map((t) => elapsedAt(t, nowMs));
+  const top = Math.max(0, ...ms);
+  return {
+    sum: ms.reduce((a, b) => a + b, 0),
+    rows: timers.map((t, i) => ({ id: t.id, title: t.name || `Timer ${i + 1}`, ms: ms[i], running: isRunning(t), share: top ? ms[i] / top : 0 })),
+  };
+}
+
 /** The state line on a Trackers list row. */
 export function listPill(s: TrackerSummary, nowMs: number): Pill {
+  if (isTotal(s)) return s.running ? { tone: 'live', text: `${s.running} running` } : { tone: '', text: 'Nothing running' };
   if (s.open_day) {
     const rc = s.open_day.running;
     if (nowMs < s.open_day.day_end_ms) {

@@ -9,7 +9,7 @@
  */
 import { recordServerTime } from './clock.ts';
 import type { DayStamp } from './zones.ts';
-import type { HistoryResponse, Me, TrackerResponse, TrackersResponse } from './types.ts';
+import type { HistoryResponse, Kind, Me, TrackerResponse, TrackersResponse } from './types.ts';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
 export const BASE_PATH = '/time-track';
@@ -62,7 +62,7 @@ const e = encodeURIComponent;
 
 export const getMe = () => request<Me>('GET', '/me');
 export const listTrackers = () => request<TrackersResponse>('GET', '/trackers');
-export const createTracker = (name: string, timers: number) => request<TrackerResponse>('POST', '/trackers', { name, timers });
+export const createTracker = (name: string, timers: number, kind: Kind) => request<TrackerResponse>('POST', '/trackers', { name, timers, kind });
 export const getTracker = (slug: string) => request<TrackerResponse>('GET', `/trackers/${e(slug)}`);
 export const deleteTracker = (slug: string) => request<void>('DELETE', `/trackers/${e(slug)}`);
 export const getHistory = (slug: string) => request<HistoryResponse>('GET', `/trackers/${e(slug)}/history`);

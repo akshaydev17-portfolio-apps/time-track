@@ -2,16 +2,22 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createTracker, getMe, isSignedOut, SIGN_IN_HREF } from '../../lib/api';
+import { DEFAULT_KIND, KINDS, parseKind } from '../../lib/kinds';
 import { homeHref, trackerHref } from '../../lib/paths';
 import { MAX_TIMERS } from '../../lib/views';
 import Masthead from '../components/Masthead';
 
-/** New tracker (view 3): a name and 1 to 15 timers, starting at 10 like the reference (B4). */
+/**
+ * New tracker (view 3): a name, 1 to 15 timers, starting at 10 like the reference (B4), and
+ * its kind, which is chosen here and never changed afterwards.
+ */
 export default function NewTracker() {
   // The name is read from the field itself, not kept in state. This form is in the page's HTML
   // and can be typed in before its scripts have run; text typed then never reaches a state, and
   // a field React controls is blanked on its next render. React never writes to this one.
+  // The kind is read the same way, so a kind picked before the scripts ran is the one created.
   const name = useRef<HTMLInputElement>(null);
+  const kind = useRef<HTMLSelectElement>(null);
   const [count, setCount] = useState(10);
   const [email, setEmail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +29,7 @@ export default function NewTracker() {
 
   const create = () => {
     setBusy(true);
-    createTracker(name.current?.value ?? '', count).then(
+    createTracker(name.current?.value ?? '', count, parseKind(kind.current?.value)).then(
       (r) => window.location.assign(trackerHref(r.tracker.slug)),
       (e) => {
         setBusy(false);
@@ -56,7 +62,19 @@ export default function NewTracker() {
           </div>
           <p className="hint">1 to 15. You can add, remove and rename them later.</p>
         </div>
-        <p className="hint hint2">Each day you track is stamped with the date and time zone where you press Start today.</p>
+        <div className="fld">
+          <label htmlFor="nt-kind">Kind</label>
+          <select id="nt-kind" className="inp" ref={kind} defaultValue={DEFAULT_KIND}>
+            {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+          </select>
+          <dl className="hint kinds">
+            {KINDS.map((k) => (
+              <div key={k.value}><dt>{k.label}</dt><dd>{k.about}</dd></div>
+            ))}
+          </dl>
+          <p className="hint">The kind is fixed once the tracker is created.</p>
+        </div>
+        <p className="hint hint2">Each day of a Daily log is stamped with the date and time zone where you press Start today.</p>
         <div className="frow">
           <button type="submit" className="btn" disabled={busy}>Create tracker</button>
           <a className="btn ghost" href={homeHref()}>Cancel</a>

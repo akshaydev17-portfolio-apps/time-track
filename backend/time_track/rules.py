@@ -11,7 +11,7 @@ server clock reaches its end, the day closes itself (``store.close_ended_days``)
 from __future__ import annotations
 
 import re
-from datetime import date as Date
+from datetime import date as Date, datetime, timezone
 
 from .errors import Invalid
 
@@ -20,6 +20,13 @@ NAME_MAX = 60
 TZ_MAX = 64
 TZ_LABEL_MAX = 80
 UNTITLED = "Untitled tracker"
+
+#: A tracker's kind, chosen when it is created and fixed from then on. A Daily log has days:
+#: Start today opens a 24-hour window that closes itself, saves to History and resets the
+#: timers. A Running total has none: its timers keep adding up until they are cleared by hand.
+DAILY_LOG = "daily_log"
+RUNNING_TOTAL = "running_total"
+KINDS = (DAILY_LOG, RUNNING_TOTAL)
 
 HOUR_MS = 3_600_000
 #: A day's window: it ends exactly this long after it started, whatever the date or zone.
@@ -64,6 +71,22 @@ def tracker_name(raw: object) -> str:
     if len(name) > NAME_MAX:
         raise Invalid(f"A tracker name is at most {NAME_MAX} characters.")
     return name or UNTITLED
+
+
+def tracker_kind(raw: object) -> str:
+    """The kind a new tracker asks for: one of ``KINDS``. A request that names none gets a
+    Daily log, what every tracker was before kinds existed."""
+    if raw is None:
+        return DAILY_LOG
+    if not isinstance(raw, str) or raw not in KINDS:
+        raise Invalid("A tracker's kind is daily_log (Daily log) or running_total (Running total).", "kind_invalid")
+    return raw
+
+
+def utc_date(now_ms: int) -> str:
+    """The UTC calendar date at ``now_ms``, as YYYY-MM-DD: the date a Running total, which has
+    no day and so no zone of its own, stamps on what it records."""
+    return datetime.fromtimestamp(now_ms / 1000, timezone.utc).date().isoformat()
 
 
 def timer_name(raw: object) -> str:

@@ -11,9 +11,14 @@ export type Day = {
   started_at_ms: number;
 };
 
+/** Chosen when the tracker is created and fixed from then on (lib/kinds.ts). */
+export type Kind = 'daily_log' | 'running_total';
+
+/** A Running total has no day: `phase` is always live, and it has no open, saved or last day. */
 export type Tracker = {
   slug: string;
   name: string;
+  kind: Kind;
   last_outcome: 'saved' | 'discarded' | null;
   phase: 'live' | null;
   open_day: Day | null;
@@ -26,7 +31,10 @@ export type TrackerResponse = { now_ms: number; tracker: Tracker };
 export type TrackerSummary = {
   slug: string;
   name: string;
+  kind: Kind;
   timer_count: number;
+  /** How many of its timers are running. */
+  running: number;
   open_day: { date: string; tz: string; day_end_ms: number; running: number } | null;
   last_outcome: 'saved' | 'discarded' | null;
   saved_date: string | null;
@@ -39,6 +47,7 @@ export type HistoryResponse = {
   now_ms: number;
   name: string;
   slug: string;
+  kind: Kind;
   timers: HistoryTimer[];
   days: { date: string; tz_label: string; values: Record<string, number> }[];
 };
