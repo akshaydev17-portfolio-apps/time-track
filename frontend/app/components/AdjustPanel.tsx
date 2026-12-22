@@ -25,7 +25,7 @@ type Note = { ok: boolean; text: string } | null;
  * the server refuses it too. Each adjustment made is listed under the form with an Undo.
  *
  * Filling the form in fixes its day and timer: if either goes away meanwhile, Apply is off
- * until another is chosen.
+ * until another is chosen. Opening the panel with no amount typed goes back to the default.
  *
  * `now` is the page's clock (it ticks each second), so a running timer's "before" keeps up.
  */
@@ -71,6 +71,11 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
     if (day) setDayKey(day.date ?? '');
     if (timer) setTimerId(timer.id);
   };
+  const releaseTarget = () => {
+    setDayKey(null);
+    setTimerId(null);
+    setNote(null);
+  };
   const gone = !day
     ? 'The day you were on is not listed now. Choose a day.'
     : !timer && timerId !== null
@@ -107,7 +112,10 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
         <button
           type="button" className="adj-t" aria-expanded={open} aria-controls={`${uid}-body`}
           onClick={() => {
-            if (!open) loadHistory();
+            if (!open) {
+              loadHistory();
+              if (!hours && !minutes) releaseTarget();
+            }
             setOpen(!open);
           }}
         >
@@ -210,11 +218,11 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
                   </span>
                 </p>
               )}
-              {blocked ? (
-                <p className="why bad" role="alert">{blocked}</p>
-              ) : note ? (
+              {note && note.text !== blocked && (
                 <p className={`why ${note.ok ? 'good' : 'bad'}`} role={note.ok ? 'status' : 'alert'}>{note.text}</p>
-              ) : (
+              )}
+              {blocked && <p className="why bad" role="alert">{blocked}</p>}
+              {!note && !blocked && (
                 <p className="why">
                   Whole minutes, up to {MAX_HOURS} h 59 m at a time. A timer never goes below zero.
                   {total ? '' : ' Charts show a saved day as adjusted.'}

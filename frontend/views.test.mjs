@@ -1180,6 +1180,27 @@ test('adjust time: the form never moves to another day or timer, and says when a
   await btn(page, 'Adjust time').click();
   await now('01:40:00');
 
+  // the same with time taken off: what is left no longer covers the amount still typed, and the
+  // page says that beside the lost answer, not in place of it
+  const hoursField = panel.getByLabel('Hours', { exact: true });
+  await panel.getByRole('button', { name: '− Subtract', exact: true }).click();
+  await hoursField.fill('1');
+  await minutesField.fill('');
+  await page.route(`${steady}/timers/${bath}/adjust`, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await apply.click();
+  await now('00:40:00');
+  await said('alert', 'Bath has 00:40:00, so 1 h 00 m cannot be taken off it.');
+  await said('alert', 'No answer from Time Track, so that change may have gone through.');
+  assert.equal(await apply.isEnabled(), false);
+  await look(page, 'v14-adjust-no-answer');
+  await page.unroute(`${steady}/timers/${bath}/adjust`);
+  await panel.getByRole('button', { name: '+ Add', exact: true }).click();
+  await hoursField.fill('');
+  await minutesField.fill('15');
+
   // the chosen timer is removed on another device: no other timer takes its place
   await day.selectOption('2026-12-09');
   await timer.selectOption({ label: 'Timepass' });
@@ -1207,6 +1228,28 @@ test('adjust time: the form never moves to another day or timer, and says when a
   await now('00:15:00');
   assert.equal(await saved('2026-12-09', bath), 15 * 60000);
   assert.equal(await saved('2026-12-08', bath), before);
+
+  // the next day opens: opened again with nothing typed, the form is on the open day
+  await btn(page, 'Start today').click();
+  await day.locator('option', { hasText: 'Open day' }).waitFor({ state: 'attached' });
+  assert.equal(await day.inputValue(), '2026-12-09', 'it stays put while the panel is open');
+  await btn(page, 'Adjust time').click();
+  await btn(page, 'Adjust time').click();
+  assert.equal(await day.inputValue(), '2026-12-10');
+  await minutesField.fill('20');
+  await apply.click();
+  await said('status', 'Added 20 m to Bath.');
+  await now('00:20:00');
+  assert.equal(await saved('2026-12-09', bath), 15 * 60000);
+
+  // that day is discarded: opened again, the form is on the latest saved day, with no complaint
+  await btn(page, 'Discard last day').click();
+  await page.locator('.dlg').getByRole('button', { name: 'Discard last day' }).click();
+  await said('alert', 'The day you were on is not listed now. Choose a day.');
+  await btn(page, 'Adjust time').click();
+  await btn(page, 'Adjust time').click();
+  assert.equal(await day.inputValue(), '2026-12-09');
+  assert.equal(await panel.getByRole('alert').count(), 0);
 
   await page.context().close();
   await dev('/__dev/session', { signed_in: false });
