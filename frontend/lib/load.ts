@@ -2,9 +2,10 @@
  * What a tracker page knows about its tracker, and how each server answer moves it.
  *
  * Two kinds of answers arrive: a poll (the page asking for changes made elsewhere) and a
- * change (one button press). `error` is a change the server refused and stays until it is
- * dismissed or a change succeeds; `pollError` is a poll that failed and goes with the next
- * poll that succeeds, so a laptop waking before its network is back clears itself.
+ * change (one button press). `error` is a change the server refused (unless it was sent
+ * `quiet`, see changeFailed) and stays until it is dismissed or a change succeeds; `pollError`
+ * is a poll that failed and goes with the next poll that succeeds, so a laptop waking before
+ * its network is back clears itself.
  *
  * A timer press shows at once: it is kept as `pending` (its action and the server time it was
  * pressed at) and `tracker` is the last server answer (`base`) with every pending press applied.
@@ -32,7 +33,7 @@ export type Load = {
 /** Nothing known yet: the first answer is still on its way. */
 export const LOADING: Load = { tracker: null, base: null, pending: [], missing: false, expired: false, error: null, pollError: null };
 
-const message = (e: unknown) =>
+export const message = (e: unknown) =>
   e instanceof ApiError ? e.message : 'Could not reach Time Track, so that change did not go through. Try again.';
 
 /** `base` with every press in `pending` applied, in order. */
@@ -63,12 +64,16 @@ export function changed(s: Load, id: number, tracker: Tracker): Load {
   return { ...LOADING, base: tracker, pending, tracker: withPresses(tracker, pending) };
 }
 
-/** Change `id` was refused or never arrived: its press is undone, with the reason. */
-export function changeFailed(s: Load, id: number, e: unknown): Load {
+/**
+ * Change `id` was refused or never arrived: its press is undone, with the reason. A `quiet`
+ * change keeps the reason out of the page's banner: whoever sent it shows it beside its own
+ * control (the Adjust time panel does).
+ */
+export function changeFailed(s: Load, id: number, e: unknown, quiet = false): Load {
   const pending = s.pending.filter((p) => p.id !== id);
   const back = { ...s, pending, tracker: withPresses(s.base, pending) };
   if (isSignedOut(e)) return { ...back, expired: true };
-  return { ...back, error: message(e) };
+  return quiet ? back : { ...back, error: message(e) };
 }
 
 export const dismissed = (s: Load): Load => ({ ...s, error: null, pollError: null });

@@ -52,6 +52,7 @@ def _object(body: object) -> dict:
 
 SLUG = r"(?P<slug>[a-z0-9-]{1,48})"
 TIMER = r"(?P<timer>[0-9]{1,12})"
+ADJUSTMENT = r"(?P<adjustment>[0-9]{1,12})"
 
 # (method, path pattern, handler(db, user_id, match, body, now_ms)); the first match wins.
 ROUTES = [
@@ -71,6 +72,10 @@ ROUTES = [
      lambda db, u, m, b, n: T.remove_timer(db, u, m["slug"], int(m["timer"]), _object(b), n)),
     ("POST", rf"/trackers/{SLUG}/timers/{TIMER}/(?P<action>start|stop|clear)",
      lambda db, u, m, b, n: T.timer_action(db, u, m["slug"], int(m["timer"]), m["action"], _object(b), n)),
+    ("POST", rf"/trackers/{SLUG}/timers/{TIMER}/adjust",
+     lambda db, u, m, b, n: T.adjust_timer(db, u, m["slug"], int(m["timer"]), _object(b), n)),
+    ("DELETE", rf"/trackers/{SLUG}/adjustments/{ADJUSTMENT}",
+     lambda db, u, m, b, n: T.undo_adjustment(db, u, m["slug"], int(m["adjustment"]), n)),
 ]
 COMPILED = [(method, re.compile(pattern + r"/?"), handler) for method, pattern, handler in ROUTES]
 

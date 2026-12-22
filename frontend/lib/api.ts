@@ -84,6 +84,16 @@ export const removeTimer = (slug: string, id: number, date?: string) =>
   request<TrackerResponse>('DELETE', `/trackers/${e(slug)}/timers/${id}`, date === undefined ? undefined : { date });
 
 /**
+ * Add time to one timer (`deltaMs` above zero) or take time off it (below zero), in whole
+ * minutes. `date` names a Daily log's day, open or saved; a Running total has no days and
+ * names none (null): the amount goes on the timer's total.
+ */
+export const adjustTimer = (slug: string, id: number, date: string | null, deltaMs: number) =>
+  request<TrackerResponse>('POST', `/trackers/${e(slug)}/timers/${id}/adjust`, date === null ? { delta_ms: deltaMs } : { delta_ms: deltaMs, date });
+/** Undo one adjustment: its amount comes back out of the timer's time. */
+export const undoAdjustment = (slug: string, id: number) => request<TrackerResponse>('DELETE', `/trackers/${e(slug)}/adjustments/${id}`);
+
+/**
  * Sign out. Access's logout endpoint has no return target, so it is called in the background
  * (a same-origin fetch still gets its Set-Cookie applied) and the visitor lands on the public
  * page; if the session survived, the full navigation to the endpoint always works.

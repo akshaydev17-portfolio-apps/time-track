@@ -39,6 +39,7 @@ export function settled(t: Tracker, nowMs: number): Tracker {
     last_outcome: 'saved',
     saved_day: { ...day, saved_at_ms: day.day_end_ms },
     timers: t.timers.map((x) => ({ ...x, acc_ms: 0, running_since_ms: null })),
+    adjustments: [],
   };
 }
 

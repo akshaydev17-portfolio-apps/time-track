@@ -20,7 +20,14 @@ Time Track: multi-timer day tracker at akshayprabhakant.com/time-track (Cloudfla
   it holds with no tab open and the laptop shut, and counts no time past the end.
 - Signed in, times live on the server as start and stop timestamps, so every tab, browser
   and device shows the same values, and they keep running with the laptop shut.
-- Visitors who never signed in get ten browser-only timers and sample graphs.
+- Signed in, **Adjust time** on a tracker's page adds time to one timer or takes time off it,
+  in whole minutes (up to 999 h 59 m at a time), showing the timer before and after first. A
+  Daily log picks the day, open or already saved, and Charts show a saved day as adjusted; a
+  Running total's amount goes on the timer's total. A timer never goes below zero (the
+  adjustment is refused) and has no upper limit, nor has a day's total. Each adjustment is
+  listed and can be undone.
+- Visitors who never signed in get ten browser-only timers and sample graphs, and no way to
+  adjust a time.
 
 ## Layout
 

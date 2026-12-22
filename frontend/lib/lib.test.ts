@@ -12,6 +12,9 @@ import { slugOf } from './paths.ts';
 import { better, sampleOf } from './clock.ts';
 import { ApiError } from './api.ts';
 import { LOADING, changeFailed, changed, dismissed, pollFailed, polled, pressed, reachedEnd } from './load.ts';
+import {
+  MAX_ADJUST_MS, adjustDays, amountLabel, belowZeroNote, clockLabel, doneNote, parseAmount, previewOf, targetOf,
+} from './adjust.ts';
 import type { HistoryResponse, Timer, Tracker } from './types.ts';
 
 const PUNE = 'Asia/Kolkata';
@@ -89,7 +92,7 @@ const day = (date: string, started: string) => {
   return { date, tz: PUNE, tz_label: 'Pune (IST)', day_start_ms: start, day_end_ms: start + 24 * H, started_at_ms: start };
 };
 const tracker = (over: Partial<Tracker>): Tracker => ({
-  slug: 'x', name: 'X', last_outcome: null, phase: null, open_day: null, saved_day: null, timers: [timer(1, 'Writing')], ...over,
+  slug: 'x', name: 'X', last_outcome: null, phase: null, open_day: null, saved_day: null, timers: [timer(1, 'Writing')], adjustments: [], ...over,
 });
 const NOW = at('2026-11-15T14:14');
 
@@ -248,6 +251,7 @@ const history: HistoryResponse = {
     { date: '2026-11-10', tz_label: 'Pune (IST)', values: { '1': 120 * M, '2': 0, '9': 15 * M } },
     { date: '2026-11-14', tz_label: 'Pune (IST)', values: { '1': 60 * M, '2': 30 * M } },
   ],
+  adjustments: [],
 };
 
 test('charts: the axis runs from the first saved day to the last; 30 / 90 never start before it', () => {
@@ -347,7 +351,7 @@ test('previous week: the charts line on a 30 day view reads the saved days befor
     const date = dateOf(dayNumber('2026-11-01') + 2 * n);
     days.push({ date, tz_label: 'Pune (IST)', values: { '1': (10 + n) * M } });
   }
-  const h: HistoryResponse = { now_ms: NOW, name: 'Day', slug: 'day', timers: [{ id: 1, name: 'T', number: 1, removed_on: null }], days };
+  const h: HistoryResponse = { now_ms: NOW, name: 'Day', slug: 'day', timers: [{ id: 1, name: 'T', number: 1, removed_on: null }], days, adjustments: [] };
   // last saved day: 1 Nov + 34 = 5 Dec; the 30 day view starts 6 Nov, which is not a saved day; its first saved day is 7 Nov (n = 3)
   const c = charts(h, 30)!;
   const first = c.timers[0].points.findIndex((v) => v !== null);
@@ -574,6 +578,153 @@ test('load: at the open day\'s end the page shows it saved at once and drops pre
   assert.equal(e.tracker!.last_outcome, 'saved');
   assert.deepEqual(e.tracker!.timers, [timer(1, 'Writing')]);
   assert.equal(reachedEnd(LOADING, open.day_end_ms), LOADING);
+});
+
+test('load: a quiet change that is refused leaves the banner alone; an expired sign-in still shows', () => {
+  const t = tracker({});
+  const refused = changeFailed(polled(LOADING, t), 1, new ApiError(409, 'Bath has 00:20:35, so 1 h 00 m cannot be taken off it.', 'below_zero'), true);
+  assert.equal(refused.error, null);
+  assert.equal(refused.tracker, t);
+  assert.equal(changeFailed(polled(LOADING, t), 1, OFFLINE, true).error, null);
+  assert.equal(changeFailed(polled(LOADING, t), 1, new ApiError(401, 'not signed in'), true).expired, true);
+});
+
+// ── adjusting a timer's time by hand ─────────────────────────────────────────
+
+test('adjust: hours and minutes are whole numbers, blank counts as zero, and nothing typed is no amount yet', () => {
+  assert.deepEqual(parseAmount('', ''), { minutes: null, error: null });
+  assert.deepEqual(parseAmount('0', '00'), { minutes: null, error: null });
+  assert.deepEqual(parseAmount('1', ''), { minutes: 60, error: null });
+  assert.deepEqual(parseAmount('', '15'), { minutes: 15, error: null });
+  assert.deepEqual(parseAmount(' 2 ', ' 05 '), { minutes: 125, error: null });
+  assert.deepEqual(parseAmount('999', '59'), { minutes: 59999, error: null });
+  assert.equal(59999 * M, MAX_ADJUST_MS);
+  for (const hours of ['1000', '-1', '1.5', 'a', '1e2', '+1']) assert.equal(parseAmount(hours, '0').error, 'Hours are a whole number from 0 to 999.', hours);
+  for (const minutes of ['60', '-5', '0.5', 'x', '1 5']) assert.equal(parseAmount('1', minutes).error, 'Minutes are a whole number from 0 to 59.', minutes);
+});
+
+test('adjust: the preview shows the time after, and that an amount larger than the timer has is refused', () => {
+  const has = 80 * M + 35000; // 01:20:35
+  assert.deepEqual(previewOf(has, 'subtract', 60), { deltaMs: -H, afterMs: 20 * M + 35000, ok: true });
+  assert.deepEqual(previewOf(has, 'add', 15), { deltaMs: 15 * M, afterMs: 95 * M + 35000, ok: true });
+  assert.equal(previewOf(has, 'subtract', 80).ok, true);
+  assert.equal(previewOf(has, 'subtract', 81).ok, false);
+  assert.equal(previewOf(0, 'subtract', 1).ok, false);
+  assert.deepEqual(previewOf(H, 'subtract', 60), { deltaMs: -H, afterMs: 0, ok: true });
+  // no upper limit on a timer: far past 24 hours is fine, three-digit hours and all
+  const big = previewOf(23 * H, 'add', 59999);
+  assert.equal(big.ok, true);
+  assert.equal(clockLabel(big.afterMs), '1022:59:00');
+});
+
+test('adjust: amounts, clocks and notes read as the tracker page writes them', () => {
+  assert.equal(amountLabel(H), '+1 h 00 m');
+  assert.equal(amountLabel(-15 * M), '−15 m');
+  assert.equal(amountLabel(MAX_ADJUST_MS), '+999 h 59 m');
+  assert.equal(clockLabel(20 * M + 35999), '00:20:35');
+  // the same words the server answers with when it refuses
+  assert.equal(belowZeroNote('Bath', 20 * M + 35000, 60), 'Bath has 00:20:35, so 1 h 00 m cannot be taken off it.');
+  assert.equal(doneNote('Bath', -H), 'Took 1 h 00 m off Bath.');
+  assert.equal(doneNote('Timepass', 15 * M), 'Added 15 m to Timepass.');
+});
+
+const adjHistory: HistoryResponse = {
+  now_ms: NOW, name: 'Day', slug: 'day',
+  timers: [{ id: 1, name: 'Bath', number: 1, removed_on: null }, { id: 2, name: '', number: 2, removed_on: null }, { id: 9, name: 'Gym', number: null, removed_on: '2026-11-13' }],
+  days: [
+    { date: '2026-11-12', tz_label: 'Pune (IST)', values: { '1': 60 * M, '9': 30 * M } },
+    { date: '2026-11-14', tz_label: 'Pune (IST)', values: { '1': 20 * M, '2': 0 } },
+  ],
+  adjustments: [
+    { id: 7, timer_id: 1, delta_ms: -H, created_at_ms: NOW - 1000, date: '2026-11-14' },
+    { id: 5, timer_id: 9, delta_ms: 15 * M, created_at_ms: NOW - 2000, date: '2026-11-12' },
+  ],
+};
+
+test('adjust: a Daily log offers its open day first, then its saved days, latest first, each with its own timers and list', () => {
+  const open = day('2026-11-15', '09:02');
+  const made = [{ id: 8, timer_id: 2, delta_ms: 5 * M, created_at_ms: NOW }];
+  const t = tracker({
+    kind: 'daily_log', phase: 'live', open_day: open, adjustments: made,
+    timers: [{ id: 1, name: 'Bath', acc_ms: 10 * M, running_since_ms: null }, { id: 2, name: '', acc_ms: 0, running_since_ms: NOW - 30 * M }],
+  });
+  const days = adjustDays(t, adjHistory, NOW);
+  assert.deepEqual(days.map((d) => [d.date, d.label, d.open]), [
+    ['2026-11-15', 'Open day · Sun 15 Nov 2026', true], ['2026-11-14', 'Sat 14 Nov 2026', false], ['2026-11-12', 'Thu 12 Nov 2026', false],
+  ]);
+  // the open day: the page's own timers, a running one counted up to now
+  assert.deepEqual(days[0].timers, [{ id: 1, label: 'Bath', ms: 10 * M, running: false }, { id: 2, label: 'Timer 2', ms: 30 * M, running: true }]);
+  assert.deepEqual(days[0].adjustments, made);
+  // a saved day: the timers with a value on it, a removed one marked, and only its own adjustments
+  assert.deepEqual(days[1].timers, [{ id: 1, label: 'Bath', ms: 20 * M, running: false }, { id: 2, label: 'Timer 2', ms: 0, running: false }]);
+  assert.deepEqual(days[1].adjustments.map((a) => a.id), [7]);
+  assert.deepEqual(days[2].timers, [{ id: 1, label: 'Bath', ms: 60 * M, running: false }, { id: 9, label: 'Gym (removed)', ms: 30 * M, running: false }]);
+  assert.deepEqual(days[2].adjustments.map((a) => a.id), [5]);
+  // before History has loaded only the open day is offered; with no day at all, nothing is
+  assert.deepEqual(adjustDays(t, null, NOW).map((d) => d.date), ['2026-11-15']);
+  assert.deepEqual(adjustDays(tracker({ kind: 'daily_log' }), null, NOW), []);
+  assert.deepEqual(adjustDays(tracker({ kind: 'daily_log' }), { ...adjHistory, days: [], adjustments: [] }, NOW), []);
+  // with no day open, the saved days alone
+  assert.deepEqual(adjustDays(tracker({ kind: 'daily_log' }), adjHistory, NOW).map((d) => d.date), ['2026-11-14', '2026-11-12']);
+});
+
+test('adjust: the form keeps to the day and timer it was filled in for, and never moves to another', () => {
+  const saved = tracker({ kind: 'daily_log' });
+  const opened = tracker({ kind: 'daily_log', phase: 'live', open_day: day('2026-11-15', '09:02'), timers: [timer(1, 'Bath'), timer(2, '')] });
+  const at = (days: ReturnType<typeof adjustDays>, dayKey: string | null, timerId: number | null) => {
+    const t = targetOf(days, dayKey, timerId);
+    return [t.day?.date ?? null, t.timer?.id ?? null];
+  };
+  // nothing chosen yet: the first day and its first timer
+  assert.deepEqual(at(adjustDays(saved, adjHistory, NOW), null, null), ['2026-11-14', 1]);
+  // a day opens while the form is on a saved one: it stays there
+  assert.deepEqual(at(adjustDays(opened, adjHistory, NOW), '2026-11-14', 1), ['2026-11-14', 1]);
+  // the open day ends before History has it: no day, rather than the one before; then it is back
+  assert.deepEqual(at(adjustDays(saved, adjHistory, NOW), '2026-11-15', 1), [null, null]);
+  const reloaded = { ...adjHistory, days: [...adjHistory.days, { date: '2026-11-15', tz_label: 'Pune (IST)', values: { '1': H } }] };
+  assert.deepEqual(at(adjustDays(saved, reloaded, NOW), '2026-11-15', 1), ['2026-11-15', 1]);
+  // a timer that is not on that day, or was removed: no timer, rather than the first
+  assert.deepEqual(at(adjustDays(opened, adjHistory, NOW), '2026-11-14', 9), ['2026-11-14', null]);
+  assert.deepEqual(at(adjustDays(opened, adjHistory, NOW), '2026-11-15', 9), ['2026-11-15', null]);
+  assert.deepEqual(at([], null, null), [null, null]);
+});
+
+test('adjust: a Running total offers its totals and no day, whatever it saved before it became one', () => {
+  const t = tracker({
+    kind: 'running_total', phase: 'live',
+    timers: [{ id: 1, name: 'Reading', acc_ms: 50 * H, running_since_ms: NOW - H }],
+    adjustments: [{ id: 3, timer_id: 1, delta_ms: 2 * H, created_at_ms: NOW }],
+  });
+  const days = adjustDays(t, adjHistory, NOW);
+  assert.equal(days.length, 1);
+  assert.deepEqual(days[0], {
+    date: null, label: 'Totals', open: true, timers: [{ id: 1, label: 'Reading', ms: 51 * H, running: true }],
+    adjustments: [{ id: 3, timer_id: 1, delta_ms: 2 * H, created_at_ms: NOW }],
+  });
+});
+
+test('adjust: Charts and the previous 7-day median draw a saved day as adjusted', () => {
+  // eight saved days in a row, 60 minutes each; then the fifth has an hour taken off and fifteen minutes put on another timer
+  const days: HistoryResponse['days'] = [];
+  for (let n = 0; n < 8; n++) days.push({ date: dateOf(dayNumber('2026-11-01') + n), tz_label: 'Pune (IST)', values: { '1': 60 * M, '2': 0 } });
+  const timers = [{ id: 1, name: 'Bath', number: 1, removed_on: null }, { id: 2, name: 'Timepass', number: 2, removed_on: null }];
+  const before = charts({ now_ms: NOW, name: 'Day', slug: 'day', timers, days, adjustments: [] }, 'all')!;
+  assert.deepEqual(before.timers[0].points, [60, 60, 60, 60, 60, 60, 60, 60]);
+  assert.equal(before.timers[0].previous[7], 60);
+  const adjusted = days.map((d, n) => (n === 4 ? { ...d, values: { '1': 0, '2': 15 * M } } : d));
+  const after = charts({ now_ms: NOW, name: 'Day', slug: 'day', timers, days: adjusted, adjustments: [] }, 'all')!;
+  assert.deepEqual(after.timers[0].points, [60, 60, 60, 60, 0, 60, 60, 60]);
+  assert.equal(after.timers[0].tips[4], 'Thu 5 Nov · 0 m');
+  assert.deepEqual(after.timers[1].points, [0, 0, 0, 0, 15, 0, 0, 0]);
+  assert.deepEqual(after.total.points, [60, 60, 60, 60, 15, 60, 60, 60]);
+  // the day after looks back at five days, one of them adjusted: 60, 60, 60, 60, 0 → still 60
+  assert.equal(after.timers[0].previous[5], 60);
+  assert.equal(after.total.previous[5], 60);
+  // with four of the seven days before it adjusted to zero, the median falls
+  const more = days.map((d, n) => (n >= 1 && n <= 4 ? { ...d, values: { '1': 0, '2': 0 } } : d));
+  const fell = charts({ now_ms: NOW, name: 'Day', slug: 'day', timers, days: more, adjustments: [] }, 'all')!;
+  assert.equal(fell.timers[0].previous[7], 0); // days 1..7 before day 8: 60, 0, 0, 0, 0, 60, 60 → 0
+  assert.equal(fell.timers[0].median, 30); // of all eight: four 0s and four 60s
 });
 
 test('tracker slugs from URLs', () => {

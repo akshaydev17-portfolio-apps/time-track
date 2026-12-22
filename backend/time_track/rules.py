@@ -28,6 +28,7 @@ DAILY_LOG = "daily_log"
 RUNNING_TOTAL = "running_total"
 KINDS = (DAILY_LOG, RUNNING_TOTAL)
 
+MINUTE_MS = 60_000
 HOUR_MS = 3_600_000
 #: A day's window: it ends exactly this long after it started, whatever the date or zone.
 DAY_MS = 24 * HOUR_MS
@@ -44,6 +45,11 @@ ZONE_AHEAD_MS = 14 * HOUR_MS
 #: when it is at most this old when the server hears it, and at most PRESS_SKEW_MS ahead.
 PRESS_MAX_AGE_MS = 10_000
 PRESS_SKEW_MS = 1_000
+
+#: The most one adjustment adds to a timer or takes off it: 999 h 59 m, the owner's limit on a
+#: single adjustment. It bounds one entry, not a timer: a timer's time, and a day's total, have
+#: no upper limit, and a larger correction is made as several adjustments.
+MAX_ADJUST_MS = (999 * 60 + 59) * MINUTE_MS
 
 #: First path segments the app's own pages and files use, so no tracker may take them.
 RESERVED_SLUGS = frozenset({"api", "new", "signin", "tracker", "charts", "index", "404", "_next", "_site"})
@@ -159,6 +165,35 @@ def removal_date(body: dict, now_ms: int) -> str:
     if not utc_date(now_ms - ZONE_BEHIND_MS - SKEW_MS) <= date <= utc_date(now_ms + ZONE_AHEAD_MS + SKEW_MS):
         raise Invalid("That date is not today where you are. Reload the page and remove the timer again.", "date_not_today")
     return date
+
+
+def adjust_delta(body: dict) -> int:
+    """The amount one adjustment adds (above zero) or takes off (below zero), in milliseconds:
+    a whole number of minutes, not zero, and at most ``MAX_ADJUST_MS`` either way."""
+    value = body.get("delta_ms")
+    if not isinstance(value, int) or isinstance(value, bool) or value == 0 or value % MINUTE_MS:
+        raise Invalid("delta_ms must be a whole number of minutes, in milliseconds, and not zero", "amount_invalid")
+    if abs(value) > MAX_ADJUST_MS:
+        raise Invalid(f"One adjustment is at most {duration_text(MAX_ADJUST_MS)}.", "amount_too_large")
+    return value
+
+
+def adjust_date(body: dict) -> str | None:
+    """The day an adjustment names, by its date (YYYY-MM-DD), or ``None`` when it names none,
+    which is how a Running total, having no days, is adjusted."""
+    return None if body.get("date") is None else _calendar_date(body)
+
+
+def duration_text(ms: int) -> str:
+    """Whole minutes as the pages write them: "1 h 05 m", or "38 m" under an hour."""
+    hours, minutes = divmod(abs(ms) // MINUTE_MS, 60)
+    return f"{hours} h {minutes:02d} m" if hours else f"{minutes} m"
+
+
+def clock_text(ms: int) -> str:
+    """A timer's time as its card shows it, to the second: "01:20:35"."""
+    seconds = max(0, ms) // 1000
+    return f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
 
 
 def day_stamp(body: dict, now_ms: int) -> dict:
