@@ -64,9 +64,11 @@ export default function NewTracker() {
         </div>
         <div className="fld">
           <label htmlFor="nt-kind">Kind</label>
-          <select id="nt-kind" className="inp" ref={kind} defaultValue={DEFAULT_KIND}>
-            {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-          </select>
+          <span className="sel">
+            <select id="nt-kind" className="inp" ref={kind} defaultValue={DEFAULT_KIND}>
+              {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+            </select>
+          </span>
           <dl className="hint kinds">
             {KINDS.map((k) => (
               <div key={k.value}><dt>{k.label}</dt><dd>{k.about}</dd></div>

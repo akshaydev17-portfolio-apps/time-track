@@ -627,6 +627,24 @@ test('a tracker\'s kind: chosen in the form, shown on the list, the tracker page
   assert.equal(await kind.inputValue(), 'daily_log');
   assert.deepEqual(await kind.locator('option').allTextContents(), ['Daily log', 'Running total']);
   await text(page, 'The kind is fixed once the tracker is created.');
+  // its arrow is the theme picker's chevron, not the browser's, to the picker's measures: 12px in
+  // from the field's right edge, .75em wide, centred on the field, the value 8px clear of it
+  const arrow = await kind.evaluate((el) => {
+    const field = getComputedStyle(el), mark = getComputedStyle(el.parentElement, '::after'), width = parseFloat(mark.width);
+    const edge = parseFloat(mark.right) - parseFloat(field.borderRightWidth);
+    return {
+      native: field.appearance, drawn: mark.maskImage.includes('M1 1l4 4 4-4'), right: parseFloat(mark.right),
+      width: width / parseFloat(mark.fontSize), centred: Math.abs(parseFloat(mark.top) - el.getBoundingClientRect().height / 2) < 0.5,
+      clear: parseFloat(field.paddingRight) - edge - width,
+    };
+  });
+  assert.deepEqual(arrow, { native: 'none', drawn: true, right: 12, width: 0.75, centred: true, clear: 8 });
+  const picker = await page.locator('site-theme-picker').evaluate((host) => {
+    const control = host.shadowRoot.querySelector('[role=combobox]'), chevron = control.querySelector('svg');
+    const box = control.getBoundingClientRect(), mark = chevron.getBoundingClientRect();
+    return { right: Math.round(box.right - mark.right), width: mark.width / parseFloat(getComputedStyle(control).fontSize) };
+  });
+  assert.deepEqual(picker, { right: arrow.right, width: arrow.width }, 'the same inset and size as the theme picker\'s arrow');
   await page.getByLabel('Name', { exact: true }).fill('Lifetime');
   await kind.selectOption({ label: 'Running total' });
   for (let i = 0; i < 6; i++) await page.getByLabel('One fewer timer', { exact: true }).click();
