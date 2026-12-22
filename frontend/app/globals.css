@@ -175,6 +175,7 @@ a { color: inherit; }
 .adj-amt { color: var(--text-muted); font-size: .8rem; white-space: nowrap; }
 @media (max-width: 640px) { .adj-ba { margin-left: 0; width: 100%; } }
 .adj .why.bad { color: var(--danger); }
+.adj-err { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 14px; }
 .adj .why.good { color: var(--ok); }
 .adj-l { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
 .adj-l ul { list-style: none; margin: 8px 0 0; padding: 0; }

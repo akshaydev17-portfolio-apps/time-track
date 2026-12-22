@@ -1120,3 +1120,95 @@ test('adjust time: the signed-in owner adds time to one timer or takes time off 
   assert.deepEqual(refusals.filter((e) => !asked.test(e)), []);
   assert.equal(refusals.length, 2);
 });
+
+test('adjust time: the form never moves to another day or timer, and says when an answer or the saved days did not come', async () => {
+  await serverAt(Date.parse('2026-12-09T10:00:00+05:30'));
+  await dev('/__dev/session', { signed_in: true });
+  const page = await newPage();
+  await page.goto(`${app}/time-track/signin`);
+  await text(page, 'Your trackers');
+  const seed = SEED_CORRECTIONS.replace("'corrections', 'Corrections'", "'steady', 'Steady'");
+  const seeded = spawnSync('uv', ['run', 'python', '-c', seed, join(scratch, 'views.db')], { cwd: backend, encoding: 'utf8' });
+  assert.equal(seeded.status, 0, seeded.stdout + seeded.stderr);
+  const steady = `${api}/time-track/api/trackers/steady`;
+  const elsewhere = (method, path, body) => page.evaluate(async ([url, m, b]) => (await fetch(url, {
+    method: m, credentials: 'include', ...(b ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) } : {}),
+  })).json(), [`${steady}${path}`, method, body]);
+  const saved = async (date, id) => (await elsewhere('GET', '/history')).days.find((d) => d.date === date).values[id];
+
+  const panel = page.locator('.adj');
+  const day = panel.getByLabel('Day', { exact: true });
+  const timer = panel.getByLabel('Timer', { exact: true });
+  const minutesField = panel.getByLabel('Minutes', { exact: true });
+  const apply = panel.getByRole('button', { name: 'Apply', exact: true });
+  const said = (role, words) => panel.getByRole(role).filter({ hasText: words }).waitFor({ timeout: 15000 });
+  const now = (clock) => panel.locator('.adj-ba b').first().filter({ hasText: clock }).waitFor({ timeout: 15000 });
+
+  // the saved days do not load: the page says so and offers them again
+  await page.route(`${steady}/history`, (route) => route.abort());
+  await page.goto(`${app}/time-track/steady`);
+  await btn(page, 'Adjust time').click();
+  await said('alert', 'Could not load the saved days');
+  await look(page, 'v14-adjust-history-failed');
+  await page.unroute(`${steady}/history`);
+  await btn(page, 'Try again').click();
+  await day.waitFor();
+  assert.equal(await panel.getByRole('alert').count(), 0);
+
+  // a day opens while an amount is typed for the default day: the form stays on that day
+  assert.equal(await day.inputValue(), '2026-12-08');
+  await minutesField.fill('15');
+  await btn(page, 'Start today').click();
+  await day.locator('option', { hasText: 'Open day' }).waitFor({ state: 'attached' });
+  assert.equal(await day.inputValue(), '2026-12-08');
+
+  // the change is made but its answer is lost: the page does not say it was not made
+  const bath = await timer.inputValue();
+  await page.route(`${steady}/timers/${bath}/adjust`, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await apply.click();
+  await said('alert', 'No answer from Time Track, so that change may have gone through.');
+  await now('01:35:00');
+  assert.equal(await panel.locator('.adj-l li').count(), 1);
+  await page.unroute(`${steady}/timers/${bath}/adjust`);
+
+  // changes made on another device show once the panel is opened again
+  await btn(page, 'Adjust time').click();
+  await elsewhere('POST', `/timers/${bath}/adjust`, { delta_ms: 5 * 60000, date: '2026-12-08' });
+  await btn(page, 'Adjust time').click();
+  await now('01:40:00');
+
+  // the chosen timer is removed on another device: no other timer takes its place
+  await day.selectOption('2026-12-09');
+  await timer.selectOption({ label: 'Timepass' });
+  const timepass = await timer.inputValue();
+  await elsewhere('DELETE', `/timers/${timepass}`);
+  await said('alert', 'The timer you were on is not on this day. Choose a timer.');
+  assert.equal(await timer.inputValue(), '');
+  assert.equal(await apply.isEnabled(), false);
+  await look(page, 'v14-adjust-timer-gone');
+  await timer.selectOption({ label: 'Bath' });
+  assert.equal(await apply.isEnabled(), true);
+
+  // the open day ends and the saved days do not load: not the day before; then it is back
+  const before = await saved('2026-12-08', bath);
+  await page.route(`${steady}/history`, (route) => route.abort());
+  await serverAt(Date.parse('2026-12-10T10:00:01+05:30'));
+  await said('alert', 'The day you were on is not listed now. Choose a day.');
+  assert.equal(await day.inputValue(), '');
+  assert.equal(await apply.isEnabled(), false);
+  await page.unroute(`${steady}/history`);
+  await btn(page, 'Try again').click();
+  await page.waitForFunction(() => document.querySelector('.adj select')?.value === '2026-12-09');
+  await apply.click();
+  await said('status', 'Added 15 m to Bath.');
+  await now('00:15:00');
+  assert.equal(await saved('2026-12-09', bath), 15 * 60000);
+  assert.equal(await saved('2026-12-08', bath), before);
+
+  await page.context().close();
+  await dev('/__dev/session', { signed_in: false });
+  assert.deepEqual(errors.splice(0).filter((e) => !/Failed to load resource: net::ERR_FAILED$/.test(e)), []);
+});

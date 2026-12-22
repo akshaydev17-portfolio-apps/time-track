@@ -650,9 +650,9 @@ def _dump(db) -> dict:
 def test_migration_0005_adds_one_table_and_changes_no_existing_row():
     db = SqliteD1(":memory:")
     files = sorted(MIGRATIONS.glob("*.sql"))
-    assert [f.name for f in files][-1] == "0005_timer_adjustments.sql"
-    for migration in files[:-1]:
-        db.executescript(migration.read_text())
+    for migration in files:
+        if migration.name < "0005":
+            db.executescript(migration.read_text())
     # the live shape just before it, written as the previous Worker leaves it (the new one
     # cannot run yet: it reads the table this migration makes): a Daily log mid-day, one timer
     # running, with a saved day; and a Running total with a total
@@ -673,7 +673,7 @@ def test_migration_0005_adds_one_table_and_changes_no_existing_row():
     """)
     schema_before = query(db, "SELECT type, name, sql FROM sqlite_master ORDER BY name")
     before = _dump(db)
-    db.executescript(files[-1].read_text())
+    db.executescript((MIGRATIONS / "0005_timer_adjustments.sql").read_text())
     after = _dump(db)
     assert after.pop("timer_adjustments") == []
     after.pop("sqlite_sequence", None)

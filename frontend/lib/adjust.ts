@@ -73,6 +73,16 @@ export function adjustDays(tracker: Tracker, history: HistoryResponse | null, no
 }
 
 /**
+ * The day and timer the form is on. A choice of null is the default, the first one there is;
+ * a day or timer already chosen that is not there any more is null, never another one.
+ */
+export function targetOf(days: AdjustDay[], dayKey: string | null, timerId: number | null): { day: AdjustDay | null; timer: AdjustTimer | null } {
+  const day = (dayKey === null ? days[0] : days.find((d) => (d.date ?? '') === dayKey)) ?? null;
+  const timer = (timerId === null ? day?.timers[0] : day?.timers.find((t) => t.id === timerId)) ?? null;
+  return { day, timer };
+}
+
+/**
  * The Hours and Minutes fields as whole minutes. Blank counts as 0; with nothing entered (or
  * 0 and 0) there is no amount yet and nothing wrong, so `minutes` and `error` are both null.
  */
@@ -112,6 +122,10 @@ export function doneNote(label: string, deltaMs: number): string {
   const amount = dur(Math.abs(deltaMs) / MINUTE_MS);
   return deltaMs < 0 ? `Took ${amount} off ${label}.` : `Added ${amount} to ${label}.`;
 }
+
+/** What the panel says when no answer came back: the change may have been made, and an amount applied again counts twice. */
+export const NO_ANSWER_NOTE =
+  'No answer from Time Track, so that change may have gone through. Check the timer’s time and the list below before trying again.';
 
 /** When an adjustment was made, on this browser's clock and calendar: "10:14 am Tue 22 Dec". */
 export const whenLabel = (ms: number, tz: string): string => momentLabel(ms, tz);

@@ -13,7 +13,7 @@ import { better, sampleOf } from './clock.ts';
 import { ApiError } from './api.ts';
 import { LOADING, changeFailed, changed, dismissed, pollFailed, polled, pressed, reachedEnd } from './load.ts';
 import {
-  MAX_ADJUST_MS, adjustDays, amountLabel, belowZeroNote, clockLabel, doneNote, parseAmount, previewOf,
+  MAX_ADJUST_MS, adjustDays, amountLabel, belowZeroNote, clockLabel, doneNote, parseAmount, previewOf, targetOf,
 } from './adjust.ts';
 import type { HistoryResponse, Timer, Tracker } from './types.ts';
 
@@ -666,6 +666,27 @@ test('adjust: a Daily log offers its open day first, then its saved days, latest
   assert.deepEqual(adjustDays(tracker({ kind: 'daily_log' }), { ...adjHistory, days: [], adjustments: [] }, NOW), []);
   // with no day open, the saved days alone
   assert.deepEqual(adjustDays(tracker({ kind: 'daily_log' }), adjHistory, NOW).map((d) => d.date), ['2026-11-14', '2026-11-12']);
+});
+
+test('adjust: the form keeps to the day and timer it was filled in for, and never moves to another', () => {
+  const saved = tracker({ kind: 'daily_log' });
+  const opened = tracker({ kind: 'daily_log', phase: 'live', open_day: day('2026-11-15', '09:02'), timers: [timer(1, 'Bath'), timer(2, '')] });
+  const at = (days: ReturnType<typeof adjustDays>, dayKey: string | null, timerId: number | null) => {
+    const t = targetOf(days, dayKey, timerId);
+    return [t.day?.date ?? null, t.timer?.id ?? null];
+  };
+  // nothing chosen yet: the first day and its first timer
+  assert.deepEqual(at(adjustDays(saved, adjHistory, NOW), null, null), ['2026-11-14', 1]);
+  // a day opens while the form is on a saved one: it stays there
+  assert.deepEqual(at(adjustDays(opened, adjHistory, NOW), '2026-11-14', 1), ['2026-11-14', 1]);
+  // the open day ends before History has it: no day, rather than the one before; then it is back
+  assert.deepEqual(at(adjustDays(saved, adjHistory, NOW), '2026-11-15', 1), [null, null]);
+  const reloaded = { ...adjHistory, days: [...adjHistory.days, { date: '2026-11-15', tz_label: 'Pune (IST)', values: { '1': H } }] };
+  assert.deepEqual(at(adjustDays(saved, reloaded, NOW), '2026-11-15', 1), ['2026-11-15', 1]);
+  // a timer that is not on that day, or was removed: no timer, rather than the first
+  assert.deepEqual(at(adjustDays(opened, adjHistory, NOW), '2026-11-14', 9), ['2026-11-14', null]);
+  assert.deepEqual(at(adjustDays(opened, adjHistory, NOW), '2026-11-15', 9), ['2026-11-15', null]);
+  assert.deepEqual(at([], null, null), [null, null]);
 });
 
 test('adjust: a Running total offers its totals and no day, whatever it saved before it became one', () => {
