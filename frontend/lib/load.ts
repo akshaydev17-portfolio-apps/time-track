@@ -32,7 +32,7 @@ export type Load = {
 /** Nothing known yet: the first answer is still on its way. */
 export const LOADING: Load = { tracker: null, base: null, pending: [], missing: false, expired: false, error: null, pollError: null };
 
-const message = (e: unknown) =>
+export const message = (e: unknown) =>
   e instanceof ApiError ? e.message : 'Could not reach Time Track, so that change did not go through. Try again.';
 
 /** `base` with every press in `pending` applied, in order. */
@@ -63,12 +63,16 @@ export function changed(s: Load, id: number, tracker: Tracker): Load {
   return { ...LOADING, base: tracker, pending, tracker: withPresses(tracker, pending) };
 }
 
-/** Change `id` was refused or never arrived: its press is undone, with the reason. */
-export function changeFailed(s: Load, id: number, e: unknown): Load {
+/**
+ * Change `id` was refused or never arrived: its press is undone, with the reason. A `quiet`
+ * change keeps the reason out of the page's banner: whoever sent it shows it beside its own
+ * control (the Adjust time panel does).
+ */
+export function changeFailed(s: Load, id: number, e: unknown, quiet = false): Load {
   const pending = s.pending.filter((p) => p.id !== id);
   const back = { ...s, pending, tracker: withPresses(s.base, pending) };
   if (isSignedOut(e)) return { ...back, expired: true };
-  return { ...back, error: message(e) };
+  return quiet ? back : { ...back, error: message(e) };
 }
 
 export const dismissed = (s: Load): Load => ({ ...s, error: null, pollError: null });

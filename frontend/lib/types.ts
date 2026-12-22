@@ -14,7 +14,14 @@ export type Day = {
 /** Chosen when the tracker is created and fixed from then on (lib/kinds.ts). */
 export type Kind = 'daily_log' | 'running_total';
 
-/** A Running total has no day: `phase` is always live, and it has no open, saved or last day. */
+/** One change made by hand to a timer's time: `delta_ms` above zero added, below zero took off. */
+export type Adjustment = { id: number; timer_id: number; delta_ms: number; created_at_ms: number };
+
+/**
+ * A Running total has no day: `phase` is always live, and it has no open, saved or last day.
+ * `adjustments` are the latest ones made to the times shown (the open day's, or a Running
+ * total's), latest first.
+ */
 export type Tracker = {
   slug: string;
   name: string;
@@ -24,6 +31,7 @@ export type Tracker = {
   open_day: Day | null;
   saved_day: (Day & { saved_at_ms: number }) | null;
   timers: Timer[];
+  adjustments: Adjustment[];
 };
 
 export type TrackerResponse = { now_ms: number; tracker: Tracker };
@@ -50,6 +58,8 @@ export type HistoryResponse = {
   kind: Kind;
   timers: HistoryTimer[];
   days: { date: string; tz_label: string; values: Record<string, number> }[];
+  /** Every adjustment made to a saved day, by that day's date, latest first. */
+  adjustments: (Adjustment & { date: string })[];
 };
 
 export type Me = { email: string; now_ms: number };

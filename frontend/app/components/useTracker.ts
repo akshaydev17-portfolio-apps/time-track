@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getTracker, ApiError } from '../../lib/api';
 import { serverNow } from '../../lib/clock';
-import { LOADING, changed, changeFailed, dismissed, pollFailed, polled, pressed, reachedEnd, type Load } from '../../lib/load';
+import { LOADING, changed, changeFailed, dismissed, message, pollFailed, polled, pressed, reachedEnd, type Load } from '../../lib/load';
 import type { TimerAction } from '../../lib/timers';
 import type { TrackerResponse } from '../../lib/types';
 
@@ -43,7 +43,7 @@ export function useTracker(slug: string | null | undefined) {
 
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const run = useCallback(
-    (call: (at: number) => Promise<TrackerResponse>, action?: TimerAction): Promise<ApiError | null> => {
+    (call: (at: number) => Promise<TrackerResponse>, action?: TimerAction, quiet = false): Promise<ApiError | null> => {
       busy.current += 1;
       changes.current += 1;
       const id = changes.current;
@@ -56,8 +56,8 @@ export function useTracker(slug: string | null | undefined) {
           channel.current?.postMessage({ slug });
           return null;
         } catch (e) {
-          setState((s) => changeFailed(s, id, e));
-          return e instanceof ApiError ? e : null;
+          setState((s) => changeFailed(s, id, e, quiet));
+          return e instanceof ApiError ? e : new ApiError(0, message(e));
         } finally {
           busy.current -= 1;
         }

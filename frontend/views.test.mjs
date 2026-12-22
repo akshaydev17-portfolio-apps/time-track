@@ -815,3 +815,308 @@ test('a tracker\'s kind: chosen in the form, shown on the list, the tracker page
   await dev('/__dev/session', { signed_in: false });
   assert.deepEqual(errors, []);
 });
+
+/**
+ * A Daily log with eight saved days, 1 to 8 Dec 2026: Bath has 10, 20 … 80 minutes on them and
+ * Timepass 30 on each. Written straight into the API's SQLite file: saving eight days by
+ * clicking would take eight Start todays and eight days of clock.
+ */
+const SEED_CORRECTIONS = `
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+c = db.cursor()
+user = c.execute("SELECT id FROM users WHERE email = 'owner@example.com'").fetchone()[0]
+c.execute("INSERT INTO trackers (user_id, slug, name, kind, last_outcome, created_at_ms) VALUES (?, 'corrections', 'Corrections', 'daily_log', 'saved', 0)", (user,))
+tracker = c.lastrowid
+timers = []
+for position, name in enumerate(('Bath', 'Timepass'), 1):
+    c.execute("INSERT INTO timers (tracker_id, position, name) VALUES (?, ?, ?)", (tracker, position, name))
+    timers.append(c.lastrowid)
+for n in range(8):
+    start = 1796095800000 + n * 86400000  # 9:00 am IST on 1 Dec 2026, then each day after
+    c.execute("INSERT INTO history_days (tracker_id, date, tz, tz_label, day_start_ms, day_end_ms, started_at_ms, saved_at_ms) VALUES (?, ?, 'Asia/Kolkata', 'Kolkata (IST)', ?, ?, ?, ?)",
+              (tracker, '2026-12-%02d' % (n + 1), start, start + 86400000, start, start + 86400000))
+    day = c.lastrowid
+    c.execute("INSERT INTO history_values (day_id, timer_id, ms) VALUES (?, ?, ?)", (day, timers[0], (n + 1) * 600000))
+    c.execute("INSERT INTO history_values (day_id, timer_id, ms) VALUES (?, ?, ?)", (day, timers[1], 1800000))
+db.commit()
+`;
+
+test('adjust time: the signed-in owner adds time to one timer or takes time off it; a signed-out visitor has no such control', async () => {
+  const START = Date.parse('2026-12-09T10:00:00+05:30');
+  await serverAt(START);
+  const trackerApi = (slug) => `${api}/time-track/api/trackers/${slug}`;
+
+  // ── signed out: the public page has no way to adjust anything ─────────────
+  await dev('/__dev/session', { signed_in: false });
+  const page = await newPage();
+  await page.goto(`${app}/time-track`);
+  await text(page, 'Ten stopwatches you can use right now.');
+  await btn(page, 'Start timer 1').click();
+  await page.locator('.tc.run').first().waitFor();
+  assert.equal(await page.locator('.adj').count(), 0);
+  assert.equal(await page.getByText('Adjust time').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /adjust|apply|undo|subtract/i }).count(), 0);
+  assert.equal(await page.getByLabel(/hours|minutes/i).count(), 0);
+  await btn(page, 'Stop timer 1').click();
+
+  // ── signed in ─────────────────────────────────────────────────────────────
+  await dev('/__dev/session', { signed_in: true });
+  await page.getByRole('link', { name: 'Sign in' }).first().click();
+  await text(page, 'Your trackers');
+  const seeded = spawnSync('uv', ['run', 'python', '-c', SEED_CORRECTIONS, join(scratch, 'views.db')], { cwd: backend, encoding: 'utf8' });
+  assert.equal(seeded.status, 0, seeded.stdout + seeded.stderr);
+
+  const panel = page.locator('.adj');
+  const day = panel.getByLabel('Day', { exact: true });
+  const timer = panel.getByLabel('Timer', { exact: true });
+  const hoursField = panel.getByLabel('Hours', { exact: true });
+  const minutesField = panel.getByLabel('Minutes', { exact: true });
+  const apply = panel.getByRole('button', { name: 'Apply', exact: true });
+  const preview = () => content(panel.locator('.adj-ba'));
+  const list = panel.locator('.adj-l li');
+  const rows = async () => (await list.allTextContents()).map((t) => t.replace(/\u00a0/g, ' '));
+  const amount = async (sign, h, m) => {
+    await panel.getByRole('button', { name: sign === 'add' ? '+ Add' : '− Subtract', exact: true }).click();
+    await hoursField.fill(h);
+    await minutesField.fill(m);
+  };
+  const said = (role, words) => panel.getByRole(role).filter({ hasText: words }).waitFor({ timeout: 15000 });
+  const card = (name) => page.locator('.tc', { has: page.locator('.tc-name', { hasText: name }) });
+  const reads = (name, clock) => page.waitForFunction(
+    ([n, c]) => [...document.querySelectorAll('.tc')].some((el) => el.querySelector('.tc-name')?.textContent === n && el.querySelector('.tc-disp')?.textContent.startsWith(c)),
+    [name, clock],
+  );
+
+  // ── Charts before any adjustment: what the saved days hold ────────────────
+  await page.goto(`${app}/time-track/corrections/charts`);
+  await text(page, 'Corrections · charts');
+  const graph = (title) => page.locator('.grow', { has: page.locator('.gt', { hasText: title }) });
+  /** Hover day `i` of the eight on a graph's axis; answers its readout, both lines. */
+  const readout = async (title, i) => {
+    const plot = graph(title).locator('.plot');
+    const box = await plot.boundingBox();
+    const last = box.width - 4;
+    await plot.hover({ position: { x: i === 7 ? last : 4 + ((last - 4) * i) / 7, y: 20 } });
+    return (await content(graph(title).locator('.gtip'))).trim();
+  };
+  await graph('Bath').locator('.ptog').click();
+  assert.equal(await readout('Bath', 4), 'Sat 5 Dec · 50 mPrevious 7-day median · 25 m');
+  assert.equal(await readout('Bath', 7), 'Tue 8 Dec · 1 h 20 mPrevious 7-day median · 40 m');
+  assert.equal(await readout('Timepass', 4), 'Sat 5 Dec · 30 m');
+  assert.equal(await readout('Total', 4), 'Sat 5 Dec · 1 h 20 m');
+
+  // ── a past day, already saved to History ──────────────────────────────────
+  await page.goto(`${app}/time-track/corrections`);
+  await text(page, 'Saved · Tue 8 Dec 2026');
+  await btn(page, 'Adjust time').waitFor();
+  assert.equal(await panel.locator('.adj-b').count(), 0, 'closed until asked for');
+  await btn(page, 'Adjust time').click();
+  assert.deepEqual((await day.locator('option').allTextContents()).slice(0, 2), ['Tue 8 Dec 2026', 'Mon 7 Dec 2026']);
+  assert.equal(await day.locator('option').count(), 8);
+  await day.selectOption('2026-12-05');
+  assert.deepEqual(await timer.locator('option').allTextContents(), ['Bath', 'Timepass']);
+  assert.equal(await preview(), 'Now 00:50:00');
+  assert.equal(await apply.isEnabled(), false, 'no amount yet');
+  // more than the timer has on that day: refused before it is sent, with the reason
+  await amount('subtract', '1', '');
+  assert.equal(await preview(), 'Now 00:50:00 → After below zero (−1 h 00 m)');
+  await said('alert', 'Bath has 00:50:00, so 1 h 00 m cannot be taken off it.');
+  assert.equal(await apply.isEnabled(), false);
+  // before and after are shown before anything is applied
+  await amount('subtract', '', '30');
+  assert.equal(await preview(), 'Now 00:50:00 → After 00:20:00 (−30 m)');
+  assert.equal(await list.count(), 0);
+  await apply.click();
+  await said('status', 'Took 30 m off Bath.');
+  assert.equal(await preview(), 'Now 00:20:00');
+  await timer.selectOption({ label: 'Timepass' });
+  await amount('add', '0', '15');
+  assert.equal(await preview(), 'Now 00:30:00 → After 00:45:00 (+15 m)');
+  await apply.click();
+  await said('status', 'Added 15 m to Timepass.');
+  await page.waitForFunction(() => document.querySelectorAll('.adj-l li').length === 2);
+  const made = await rows();
+  assert.match(made[0], /^Timepass\+15 m10:00 am Wed 9 DecUndo$/);
+  assert.match(made[1], /^Bath−30 m10:00 am Wed 9 DecUndo$/);
+  // another day's list is its own
+  await day.selectOption('2026-12-08');
+  assert.equal(await list.count(), 0);
+  await text(page, 'None.');
+  await day.selectOption('2026-12-05');
+  await page.waitForFunction(() => document.querySelectorAll('.adj-l li').length === 2);
+  await look(page, 'v14-adjust-saved-day');
+
+  // Charts and the previous 7-day median draw that day as adjusted
+  await page.goto(`${app}/time-track/corrections/charts`);
+  await text(page, 'Corrections · charts');
+  await graph('Bath').locator('.ptog').click();
+  assert.equal(await readout('Bath', 4), 'Sat 5 Dec · 20 mPrevious 7-day median · 25 m');
+  // 8 Dec looks back at 1 to 7 Dec: 10, 20, 30, 40, 20, 60, 70 → 30, where it was 40
+  assert.equal(await readout('Bath', 7), 'Tue 8 Dec · 1 h 20 mPrevious 7-day median · 30 m');
+  assert.equal(await readout('Timepass', 4), 'Sat 5 Dec · 45 m');
+  assert.equal(await readout('Total', 4), 'Sat 5 Dec · 1 h 05 m');
+  await look(page, 'v14-charts-after-adjust');
+
+  // undo puts the saved day back
+  await page.goto(`${app}/time-track/corrections`);
+  await btn(page, 'Adjust time').click();
+  await day.selectOption('2026-12-05');
+  await page.waitForFunction(() => document.querySelectorAll('.adj-l li').length === 2);
+  await panel.getByRole('button', { name: 'Undo −30 m on Bath', exact: true }).click();
+  await said('status', 'Undone: Bath −30 m.');
+  await page.waitForFunction(() => document.querySelectorAll('.adj-l li').length === 1);
+  await timer.selectOption({ label: 'Bath' });
+  assert.equal(await preview(), 'Now 00:50:00');
+
+  // ── the open day ──────────────────────────────────────────────────────────
+  await btn(page, 'Start today').click();
+  await text(page, 'Open day · Wed 9 Dec 2026');
+  await page.waitForFunction(() => document.querySelector('.adj select')?.value === '2026-12-05');
+  assert.equal(await day.locator('option').first().textContent(), 'Open day · Wed 9 Dec 2026');
+  await day.selectOption('2026-12-09');
+  assert.equal(await preview(), 'Now 00:00:00');
+  await amount('add', '1', '20');
+  assert.equal(await preview(), 'Now 00:00:00 → After 01:20:00 (+1 h 20 m)');
+  await apply.click();
+  await said('status', 'Added 1 h 20 m to Bath.');
+  await reads('Bath', '01:20:00');
+  await amount('subtract', '1', '0');
+  await apply.click();
+  await said('status', 'Took 1 h 00 m off Bath.');
+  await reads('Bath', '00:20:00');
+  assert.equal((await card('Timepass').locator('.tc-disp').textContent()).startsWith('00:00:00'), true, 'only the one timer changed');
+  // below zero: Apply is off, with the reason
+  await amount('subtract', '', '21');
+  await said('alert', 'Bath has 00:20:00, so 21 m cannot be taken off it.');
+  assert.equal(await apply.isEnabled(), false);
+  // hours and minutes are whole numbers in range
+  await amount('subtract', '', '75');
+  await said('alert', 'Minutes are a whole number from 0 to 59.');
+  assert.equal(await apply.isEnabled(), false);
+
+  // another device takes 15 minutes off while this page has not heard: the server refuses what
+  // no longer fits, and the page says so beside the form, in the server's words
+  let release;
+  const held = new Promise((r) => (release = r));
+  await page.route(trackerApi('corrections'), async (route) => {
+    if (route.request().method() === 'GET') await held;
+    await route.continue();
+  });
+  const bathId = Number(await timer.inputValue());
+  const elsewhere = await page.evaluate(async ([url, body]) => (await fetch(url, {
+    method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })).status, [`${trackerApi('corrections')}/timers/${bathId}/adjust`, { delta_ms: -15 * 60000, date: '2026-12-09' }]);
+  assert.equal(elsewhere, 200);
+  await amount('subtract', '', '10');
+  assert.equal(await preview(), 'Now 00:20:00 → After 00:10:00 (−10 m)');
+  await apply.click();
+  await said('alert', 'Bath has 00:05:00, so 10 m cannot be taken off it.');
+  assert.equal(await page.locator('.banner').count(), 0, 'the refusal stays beside the form');
+  release();
+  await page.unroute(trackerApi('corrections'));
+  await reads('Bath', '00:05:00');
+  await page.waitForFunction(() => document.querySelectorAll('.adj-l li').length === 3);
+
+  // undo one: its amount comes back out, the others stay
+  await panel.getByRole('button', { name: 'Undo −1 h 00 m on Bath', exact: true }).click();
+  await said('status', 'Undone: Bath −1 h 00 m.');
+  await reads('Bath', '01:05:00');
+  assert.equal(await list.count(), 2);
+  // an undo that would take the timer below zero is refused too
+  await amount('subtract', '1', '');
+  await apply.click();
+  await reads('Bath', '00:05:00');
+  await panel.getByRole('button', { name: 'Undo +1 h 20 m on Bath', exact: true }).click();
+  await said('alert', 'Bath has 00:05:00, so 1 h 20 m cannot be taken off it.');
+  assert.equal(await list.count(), 3);
+
+  // a running timer takes the amount and keeps running
+  await btn(page, 'Resume Bath').click();
+  await page.locator('.tc.run').waitFor();
+  await text(page, 'Bath on the open day · running, and it keeps running');
+  await amount('add', '', '15');
+  await apply.click();
+  await said('status', 'Added 15 m to Bath.');
+  await reads('Bath', '00:20:0');
+  assert.equal(await page.locator('.tc.run').count(), 1);
+  const ticking = await card('Bath').locator('.tc-disp').textContent();
+  await page.waitForTimeout(1200);
+  assert.notEqual(await card('Bath').locator('.tc-disp').textContent(), ticking, 'still counting');
+  await look(page, 'v14-adjust-open-day');
+  await btn(page, 'Stop Bath').click();
+  await btn(page, 'Resume Bath').waitFor();
+
+  // ── a Running total: the amount goes on a timer's total, and there is no day to pick ──
+  await page.goto(`${app}/time-track/new`);
+  await page.getByLabel('Name', { exact: true }).fill('Hours');
+  await page.getByLabel('Kind', { exact: true }).selectOption({ label: 'Running total' });
+  for (let i = 0; i < 8; i++) await page.getByLabel('One fewer timer', { exact: true }).click();
+  await btn(page, 'Create tracker').click();
+  await page.waitForURL(/\/time-track\/hours$/);
+  await text(page, 'Running total · nothing running');
+  await page.getByLabel('Name for timer 1', { exact: true }).fill('Reading');
+  await page.getByLabel('Name for timer 1', { exact: true }).press('Tab');
+  await btn(page, 'Start Reading').waitFor();
+  await btn(page, 'Adjust time').click();
+  assert.equal(await panel.getByLabel('Day', { exact: true }).count(), 0, 'a Running total has no day to pick');
+  await text(page, 'Adjustments made');
+  // far past 24 hours: nothing caps a timer, and three-digit hours fit the card
+  await amount('add', '999', '59');
+  assert.equal(await preview(), 'Now 00:00:00 → After 999:59:00 (+999 h 59 m)');
+  await apply.click();
+  await reads('Reading', '999:59:00');
+  await amount('add', '0', '1');
+  await apply.click();
+  await reads('Reading', '1000:00:00');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fits = await card('Reading').evaluate((el) => {
+    const disp = el.querySelector('.tc-disp');
+    return { card: el.scrollWidth <= el.clientWidth, disp: disp.getBoundingClientRect().right <= el.getBoundingClientRect().right };
+  });
+  assert.deepEqual(fits, { card: true, disp: true }, 'a four-digit hour count stays inside its card at phone width');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await hoursField.fill('1a'); // the field holds three characters, so 999 is the most it can say
+  await said('alert', 'Hours are a whole number from 0 to 999.');
+  await amount('subtract', '999', '59');
+  await apply.click();
+  await reads('Reading', '00:01:00');
+  assert.equal(await list.count(), 3);
+  await look(page, 'v14-adjust-running-total');
+  assert.equal(await page.locator('.banner').count(), 0);
+
+  // ── a Daily log with no day open and none saved has nothing to adjust ─────
+  await page.goto(`${app}/time-track/new`);
+  await page.getByLabel('Name', { exact: true }).fill('Fresh');
+  await btn(page, 'Create tracker').click();
+  await page.waitForURL(/\/time-track\/fresh$/);
+  await btn(page, 'Start today').waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await panel.count(), 0);
+  await btn(page, 'Start today').click();
+  await btn(page, 'Adjust time').waitFor();
+
+  // ── signed out again: the write is turned away before it reaches the app ──
+  await dev('/__dev/session', { signed_in: false });
+  await page.goto(`${app}/time-track`);
+  await text(page, 'Ten stopwatches you can use right now.');
+  assert.equal(await page.locator('.adj').count(), 0);
+  const refused = await page.evaluate(async ([url, body]) => {
+    const r = await fetch(url, { method: 'POST', credentials: 'include', redirect: 'manual', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return r.type === 'opaqueredirect' ? 'sent to sign in' : r.status;
+  }, [`${trackerApi('corrections')}/timers/${bathId}/adjust`, { delta_ms: 60 * 60000, date: '2026-12-09' }]);
+  assert.equal(refused, 'sent to sign in');
+  await dev('/__dev/session', { signed_in: true });
+  const after = await page.evaluate(async (url) => (await (await fetch(url, { credentials: 'include' })).json()).tracker, trackerApi('corrections'));
+  assert.equal(after.adjustments.length, 4, 'nothing was added while signed out');
+  assert.equal(after.timers[0].acc_ms, 20 * 60000 + (after.timers[0].acc_ms % 60000));
+
+  await page.context().close();
+  await dev('/__dev/session', { signed_in: false });
+  // Chrome logs every refused request: the two refusals this test asked the server for (the
+  // adjustment that no longer fitted, the undo below zero) are the only errors there may be
+  const refusals = errors.splice(0);
+  const asked = /\/time-track\/corrections: Failed to load resource: the server responded with a status of 409 \(Conflict\)$/;
+  assert.deepEqual(refusals.filter((e) => !asked.test(e)), []);
+  assert.equal(refusals.length, 2);
+});

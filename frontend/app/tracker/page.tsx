@@ -8,6 +8,7 @@ import { isTotal } from '../../lib/kinds';
 import { chartsHref, homeHref, slugOf } from '../../lib/paths';
 import { cardClock, cardMode, dayPanel, RENAME_HINT, settled, totalPanel, trackerView, type DayButton } from '../../lib/views';
 import { browserZone, dayStamp, localDate } from '../../lib/zones';
+import AdjustPanel from '../components/AdjustPanel';
 import { ConfirmDialog } from '../components/Dialog';
 import Masthead from '../components/Masthead';
 import { ChartIcon, ControlBar, KindBadge, Pill, RenameGrid, TimerCard, useTick } from '../components/parts';
@@ -36,7 +37,8 @@ function DayButtonCell({ cls, label, b, onClick }: { cls: string; label: string;
  * and 10); every value comes from the server's start and stop times, so every device signed in
  * to the account shows the same times, ticking. At the day's end it shows the day saved and
  * every timer at zero, without a reload. A Running total has no day: its timers always work,
- * and in place of the day panel it says what it is. The kind stands beside the name.
+ * and in place of the day panel it says what it is. The kind stands beside the name. Under the
+ * names, Adjust time adds time to one timer or takes time off it (components/AdjustPanel).
  */
 export default function TrackerPage() {
   const [slug, setSlug] = useState<string | null | undefined>(undefined);
@@ -197,6 +199,7 @@ export default function TrackerPage() {
         onRemove={(id) => setConfirm({ kind: 'remove', id })}
         onAdd={() => void run(() => api.addTimer(s))}
       />
+      <AdjustPanel slug={s} tracker={tracker} run={run} now={now} />
       {mode === 'live' && (
         <p className="syncl"><Pill pill={{ tone: 'ok', text: 'Synced' }} small />Same values on every device signed in to this account.</p>
       )}
