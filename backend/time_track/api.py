@@ -58,7 +58,6 @@ ROUTES = [
     ("GET", r"/trackers", lambda db, u, m, b, n: T.list_trackers(db, u, n)),
     ("POST", r"/trackers", lambda db, u, m, b, n: T.create_tracker(db, u, _object(b), n)),
     ("GET", rf"/trackers/{SLUG}", lambda db, u, m, b, n: T.get_tracker(db, u, m["slug"], n)),
-    ("PATCH", rf"/trackers/{SLUG}", lambda db, u, m, b, n: T.change_tracker(db, u, m["slug"], _object(b))),
     ("DELETE", rf"/trackers/{SLUG}", lambda db, u, m, b, n: T.delete_tracker(db, u, m["slug"])),
     ("GET", rf"/trackers/{SLUG}/history", lambda db, u, m, b, n: T.get_history(db, u, m["slug"], n)),
     ("POST", rf"/trackers/{SLUG}/start-today", lambda db, u, m, b, n: T.start_today(db, u, m["slug"], _object(b), n)),
@@ -69,7 +68,7 @@ ROUTES = [
     ("PATCH", rf"/trackers/{SLUG}/timers/{TIMER}",
      lambda db, u, m, b, n: T.rename_timer(db, u, m["slug"], int(m["timer"]), _object(b), n)),
     ("DELETE", rf"/trackers/{SLUG}/timers/{TIMER}",
-     lambda db, u, m, b, n: T.remove_timer(db, u, m["slug"], int(m["timer"]), n)),
+     lambda db, u, m, b, n: T.remove_timer(db, u, m["slug"], int(m["timer"]), _object(b), n)),
     ("POST", rf"/trackers/{SLUG}/timers/{TIMER}/(?P<action>start|stop|clear)",
      lambda db, u, m, b, n: T.timer_action(db, u, m["slug"], int(m["timer"]), m["action"], _object(b), n)),
 ]

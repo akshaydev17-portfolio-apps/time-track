@@ -9,14 +9,13 @@
 -- Worker deployed before this migration keeps working against it (it never reads the column,
 -- and a tracker it creates gets the default, daily_log, which is how it treats every tracker).
 --
--- Which existing tracker gets which kind, per user:
+-- Which existing tracker gets which kind is the owner's rule, "Only the "Day" one becomes the
+-- daily log labelled tracker", applied to every tracker of every user:
 --
---   * A user who has a tracker named "Day" (in any letter case): every tracker of theirs with
---     that name stays a daily_log, however many there are, and every other tracker of theirs
---     becomes a running_total.
---   * A user with no tracker named "Day": nothing of theirs changes; every tracker stays a
---     daily_log. With no "Day" to tell the one daily log from the rest, converting them all
---     would be a guess, and a tracker's kind cannot be changed afterwards.
+--   * A tracker named "Day" (surrounding spaces and letter case aside) stays a daily_log. When
+--     several have that name, they all stay.
+--   * Every other tracker becomes a running_total. When no tracker is named "Day", that is
+--     every tracker there is.
 --
 -- A running_total keeps its timers' times where an open day keeps them (open_days and
 -- open_day_timers), so nothing is moved: the open day of a tracker that becomes one simply
@@ -26,9 +25,7 @@
 -- stay readable on the Charts page.
 ALTER TABLE trackers ADD COLUMN kind TEXT NOT NULL DEFAULT 'daily_log' CHECK (kind IN ('daily_log', 'running_total'));
 
-UPDATE trackers SET kind = 'running_total'
- WHERE lower(name) <> 'day'
-   AND user_id IN (SELECT user_id FROM trackers WHERE lower(name) = 'day');
+UPDATE trackers SET kind = 'running_total' WHERE lower(trim(name)) <> 'day';
 
 -- A day already past its end has closed and saved itself, even though no request has come to
 -- say so yet (the Worker closes it on the tracker's next request, which a running_total never

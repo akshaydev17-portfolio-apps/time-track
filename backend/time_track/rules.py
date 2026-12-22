@@ -37,6 +37,9 @@ MAX_DAY_MS = 26 * HOUR_MS
 #: How far ahead of the server a browser's idea of the day's start may be (its clock is synced
 #: to the server's, so this only absorbs the round trip).
 SKEW_MS = 120_000
+#: How far local time is behind and ahead of UTC at the most, over every zone in use.
+ZONE_BEHIND_MS = 12 * HOUR_MS
+ZONE_AHEAD_MS = 14 * HOUR_MS
 #: A timer button's press time (the page's reading of the server clock at the click) is used
 #: when it is at most this old when the server hears it, and at most PRESS_SKEW_MS ahead.
 PRESS_MAX_AGE_MS = 10_000
@@ -84,8 +87,8 @@ def tracker_kind(raw: object) -> str:
 
 
 def utc_date(now_ms: int) -> str:
-    """The UTC calendar date at ``now_ms``, as YYYY-MM-DD: the date a Running total, which has
-    no day and so no zone of its own, stamps on what it records."""
+    """The UTC calendar date at ``now_ms``, as YYYY-MM-DD: the date used for a Running total,
+    which has no day and so no zone of its own, when no request names a local one."""
     return datetime.fromtimestamp(now_ms / 1000, timezone.utc).date().isoformat()
 
 
@@ -135,6 +138,29 @@ def _text(body: dict, key: str, limit: int) -> str:
     return value.strip()
 
 
+def _calendar_date(body: dict) -> str:
+    """The body's ``date``, a real calendar date written YYYY-MM-DD."""
+    date = body.get("date")
+    if not isinstance(date, str) or not _DATE.match(date):
+        raise Invalid("date must be YYYY-MM-DD")
+    try:
+        Date.fromisoformat(date)
+    except ValueError:
+        raise Invalid("date must be a real calendar date") from None
+    return date
+
+
+def removal_date(body: dict, now_ms: int) -> str:
+    """The date a timer leaves a Running total: the body's ``date``, the browser's local
+    calendar date, which must be today in some time zone; the UTC date when it names none."""
+    if body.get("date") is None:
+        return utc_date(now_ms)
+    date = _calendar_date(body)
+    if not utc_date(now_ms - ZONE_BEHIND_MS - SKEW_MS) <= date <= utc_date(now_ms + ZONE_AHEAD_MS + SKEW_MS):
+        raise Invalid("That date is not today where you are. Reload the page and remove the timer again.", "date_not_today")
+    return date
+
+
 def day_stamp(body: dict, now_ms: int) -> dict:
     """The Start today stamp, checked against the server clock, and the day's window.
 
@@ -144,13 +170,7 @@ def day_stamp(body: dict, now_ms: int) -> dict:
     started. The answer's ``day_start_ms`` / ``day_end_ms`` are the day's window instead:
     now, and exactly ``DAY_MS`` later.
     """
-    date = body.get("date")
-    if not isinstance(date, str) or not _DATE.match(date):
-        raise Invalid("date must be YYYY-MM-DD")
-    try:
-        Date.fromisoformat(date)
-    except ValueError:
-        raise Invalid("date must be a real calendar date") from None
+    date = _calendar_date(body)
     tz = _text(body, "tz", TZ_MAX)
     tz_label = _text(body, "tz_label", TZ_LABEL_MAX)
     start, end = _int(body, "day_start_ms"), _int(body, "day_end_ms")

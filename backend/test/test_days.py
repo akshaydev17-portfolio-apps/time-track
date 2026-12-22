@@ -326,7 +326,7 @@ def _open_old_day(db, slug: str, started_at: int, running_since: int | None) -> 
     day = stamp(PUNE, "2026-11-15")
     db.executescript(f"""
         INSERT INTO users (id, email, created_at_ms) VALUES (1, 'owner@example.com', 0) ON CONFLICT DO NOTHING;
-        INSERT INTO trackers (user_id, slug, name, created_at_ms) VALUES (1, '{slug}', '{slug}', 0);
+        INSERT INTO trackers (user_id, slug, name, created_at_ms) VALUES (1, '{slug}', 'Day', 0);
         INSERT INTO timers (tracker_id, position, name) SELECT id, 1, '' FROM trackers WHERE slug = '{slug}';
         INSERT INTO open_days (tracker_id, date, tz, tz_label, day_start_ms, day_end_ms, started_at_ms)
           SELECT id, '2026-11-15', '{PUNE}', 'Pune (IST)', {day['day_start_ms']}, {day['day_end_ms']}, {started_at}

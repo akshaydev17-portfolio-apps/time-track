@@ -76,40 +76,30 @@ def test_the_database_itself_holds_only_the_two_kinds():
 
 # ── the kind is fixed once the tracker exists ────────────────────────────────
 
-def test_changing_a_trackers_kind_is_refused_whichever_kind_is_asked_for():
+def test_no_method_on_a_trackers_own_path_changes_its_kind():
     c = Client()
-    for was in (DAILY, TOTAL):
+    for was, asked in ((DAILY, TOTAL), (TOTAL, DAILY)):
         slug = new(c, was, was)
-        for asked in (DAILY, TOTAL, "weekly", None):
-            status, body = c.call("PATCH", f"/trackers/{slug}", {"kind": asked})
-            assert (status, body) == (409, {"error": "A tracker's kind is fixed when it is created.", "code": "kind_fixed"}), (was, asked)
+        for method in ("PATCH", "PUT", "POST"):
+            assert c.call(method, f"/trackers/{slug}", {"kind": asked}) == (405, {"error": "use DELETE, GET"}), (was, method)
         assert c.tracker(slug)["kind"] == was
 
 
-def test_no_other_request_changes_the_kind_either():
+def test_a_kind_sent_to_any_other_route_is_ignored():
     c = Client()
     slug = new(c, DAILY, "Workday")
-    assert c.call("PATCH", f"/trackers/{slug}", {})[0] == 422
-    assert c.call("PATCH", f"/trackers/{slug}", {"name": "Renamed"})[0] == 422
-    assert c.call("PUT", f"/trackers/{slug}", {"kind": TOTAL})[0] == 405
-    assert c.call("POST", f"/trackers/{slug}", {"kind": TOTAL})[0] == 405
-    # a kind slipped into the requests that do exist is not read
     assert c.call("POST", f"/trackers/{slug}/start-today", {**stamp(PUNE, "2026-11-15"), "kind": TOTAL})[0] == 200
     ids = c.timer_ids(slug)
     c.ok("POST", f"/trackers/{slug}/timers/{ids[0]}/start", {"kind": TOTAL})
     c.ok("PATCH", f"/trackers/{slug}/timers/{ids[0]}", {"name": "Deep work", "kind": TOTAL})
     c.ok("POST", f"/trackers/{slug}/stop-all", {"kind": TOTAL})
+    c.ok("POST", f"/trackers/{slug}/timers", {"kind": TOTAL})
+    c.ok("DELETE", f"/trackers/{slug}/timers/{ids[1]}", {"kind": TOTAL})
     t = c.tracker(slug)
     assert t["kind"] == DAILY and t["name"] == "Workday" and t["open_day"]["date"] == "2026-11-15"
     # creating another tracker of the same name makes a second one, never a changed first
     assert new(c, TOTAL, "Workday") == "workday-2"
     assert c.tracker(slug)["kind"] == DAILY
-
-
-def test_another_users_tracker_is_not_found_before_its_kind_is_spoken_of():
-    c = Client()
-    slug = new(c, TOTAL)
-    assert c.as_user(OTHER).call("PATCH", f"/trackers/{slug}", {"kind": DAILY}) == (404, {"error": "No such tracker."})
 
 
 # ── a Running total: no day, timers work at once ─────────────────────────────
@@ -219,6 +209,57 @@ def test_timers_are_renamed_added_and_removed_without_a_day():
     c.ok("DELETE", f"/trackers/{slug}/timers/{ids[1]}")
     assert c.call("DELETE", f"/trackers/{slug}/timers/{ids[0]}")[1]["code"] == "last_timer"
     assert rows(c, "timers") == 1  # a removed timer with no saved days is deleted outright
+
+
+def removable_total():
+    """At 02:00 on 22 Dec in Pune (still the 21st in UTC), a Running total whose two timers
+    have a saved day from before it was one."""
+    c, slug, ids = total(2)
+    c.now = at(PUNE, "2026-12-22T02:00")
+    Seed(c.db).saved_day(query(c.db, "SELECT id FROM trackers")[0]["id"], "2026-12-10", c.now - 12 * DAY, {ids[0]: HOUR, ids[1]: MINUTE})
+    return c, slug, ids
+
+
+def test_a_timer_removed_from_a_running_total_is_marked_with_the_local_date_sent():
+    for sent in ("2026-12-22", "2026-12-21"):
+        c, slug, ids = removable_total()
+        c.ok("DELETE", f"/trackers/{slug}/timers/{ids[1]}", {"date": sent})
+        assert [x["removed_on"] for x in c.history(slug)["timers"]] == [None, sent]
+        assert c.history(slug)["days"][0]["values"][str(ids[1])] == MINUTE
+
+
+def test_a_removal_that_sends_no_date_is_marked_with_the_utc_date():
+    for body in (None, {}, {"date": None}):
+        c, slug, ids = removable_total()
+        c.ok("DELETE", f"/trackers/{slug}/timers/{ids[1]}", body)
+        assert [x["removed_on"] for x in c.history(slug)["timers"]] == [None, "2026-12-21"]
+
+
+def test_a_removal_with_an_invalid_date_is_refused_and_removes_nothing():
+    c, slug, ids = removable_total()
+    for bad in ("22 Dec 2026", "2026-12-32", "", 20261222, True, ["2026-12-22"], "2026-12-20", "2026-12-23", "1999-01-01"):
+        assert c.call("DELETE", f"/trackers/{slug}/timers/{ids[1]}", {"date": bad})[0] == 422, bad
+    assert c.timer_ids(slug) == ids
+    assert [x["removed_on"] for x in c.history(slug)["timers"]] == [None, None]
+
+
+def test_a_local_date_is_accepted_wherever_on_earth_it_is_today():
+    for tz, now, sent in (("Pacific/Kiritimati", "2026-12-22T00:01", "2026-12-22"), ("Etc/GMT+12", "2026-12-22T23:59", "2026-12-22")):
+        c, slug, ids = removable_total()
+        c.now = at(tz, now)
+        c.ok("DELETE", f"/trackers/{slug}/timers/{ids[1]}", {"date": sent})
+        assert c.history(slug)["timers"][1]["removed_on"] == sent, tz
+
+
+def test_a_daily_log_marks_a_removed_timer_with_its_days_date_whatever_is_sent():
+    c = Client()
+    slug = new(c, DAILY, "Workday", 2)
+    ids = c.timer_ids(slug)
+    c.start_today(slug)
+    c.advance(DAY)
+    assert c.start_today(slug, "2026-11-16")[0] == 200
+    c.ok("DELETE", f"/trackers/{slug}/timers/{ids[1]}", {"date": "2026-11-17"})
+    assert c.history(slug)["timers"][1]["removed_on"] == "2026-11-16"
 
 
 def test_fifteen_timer_cap_holds_for_a_running_total():
@@ -418,7 +459,7 @@ def the_owners_trackers():
     return db, seed, t, ids
 
 
-def test_migration_day_stays_a_daily_log_and_every_other_tracker_of_its_owner_becomes_a_running_total():
+def test_migration_day_stays_a_daily_log_and_every_other_tracker_becomes_a_running_total():
     db, seed, t, ids = the_owners_trackers()
     migrate(db)
     assert kinds(db) == {
@@ -533,35 +574,78 @@ def test_migration_loses_no_row():
     assert after["open_days"] == [row for row in before["open_days"] if row["tracker_id"] != t["stale"]]
 
 
-def test_migration_changes_nothing_for_a_user_with_no_tracker_named_day():
+def test_migration_converts_every_tracker_of_a_user_with_none_named_day():
     db, seed, t, ids = the_owners_trackers()
     workday, w = seed.tracker(OTHER, "Workday", 2, "saved")
-    seed.open_day(workday, NOW - 2 * HOUR, "2026-12-01", {w[0]: (0, NOW - HOUR), w[1]: (0, None)})
+    seed.open_day(workday, NOW - 2 * HOUR, "2026-12-01", {w[0]: (0, NOW - HOUR), w[1]: (5 * MINUTE, None)})
     old, o = seed.tracker(OTHER, "My day", 1)  # not named Day
     seed.open_day(old, NOW - 2 * DAY, "2026-11-29", {o[0]: (0, NOW - 2 * DAY)})
-    before = {tracker_id: snapshot(db, tracker_id) for tracker_id in (workday, old)}
+    before = snapshot(db, workday)
     migrate(db)
-    assert {k: v for k, v in kinds(db).items() if k.startswith(OTHER)} == {f"{OTHER}:workday": DAILY, f"{OTHER}:my-day": DAILY}
-    for tracker_id in (workday, old):
-        assert snapshot(db, tracker_id) == before[tracker_id]
-    # their days go on as days: the one past its end closes on its next request, as before
-    c = Client(db, email=OTHER, now_ms=NOW)
-    assert c.tracker("workday")["phase"] == "live"
-    assert c.tracker("my-day")["last_outcome"] == "saved"
-    assert list(c.history("my-day")["days"][0]["values"].values()) == [DAY]
+    assert {k: v for k, v in kinds(db).items() if k.startswith(OTHER)} == {f"{OTHER}:workday": TOTAL, f"{OTHER}:my-day": TOTAL}
+    # the live day carries over untouched as the total, its timer still running past the old end
+    assert snapshot(db, workday) == before
+    c = Client(db, email=OTHER, now_ms=NOW + 2 * DAY)
+    assert [elapsed(x, c.now) for x in c.tracker("workday")["timers"]] == [2 * DAY + HOUR, 5 * MINUTE]
+    assert c.history("workday")["days"] == []
+    # the day past its end is in History, and its total starts at zero
+    assert [d["values"] for d in c.history("my-day")["days"]] == [{str(o[0]): DAY}]
+    assert [(x["acc_ms"], x["running_since_ms"]) for x in c.tracker("my-day")["timers"]] == [(0, None)]
+
+
+def test_migration_converts_every_tracker_there_is_when_none_is_named_day():
+    db = db_before_0004()
+    seed = Seed(db)
+    for email, name in ((OWNER, "Day log"), (OWNER, "Reading"), (OTHER, "Today")):
+        seed.tracker(email, name, 1)
+    migrate(db)
+    assert kinds(db) == {f"{OWNER}:day-log": TOTAL, f"{OWNER}:reading": TOTAL, f"{OTHER}:today": TOTAL}
+
+
+def test_a_converted_tracker_put_back_keeps_its_saved_days_and_reads_its_total_as_an_open_day():
+    db, seed, t, ids = the_owners_trackers()
+    migrate(db)
+    c = Client(db, now_ms=NOW)
+    saved = c.history("reading")["days"]
+    c.advance(HOUR)
+    c.ok("POST", "/trackers/reading/stop-all")
+    db.executescript("UPDATE trackers SET kind = 'daily_log' WHERE slug = 'reading'")
+    reading = c.tracker("reading")
+    assert (reading["kind"], reading["open_day"]["date"], reading["open_day"]["day_end_ms"]) == (DAILY, "2026-12-01", NOW + 21 * HOUR)
+    assert [x["acc_ms"] for x in reading["timers"]] == [25 * MINUTE + 3 * HOUR, 40 * MINUTE]
+    c.advance(DAY)
+    assert c.history("reading")["days"] == [*saved, {
+        "date": "2026-12-01", "tz_label": "Pune (IST)",
+        "values": {str(ids["reading"][0]): 25 * MINUTE + 3 * HOUR, str(ids["reading"][1]): 40 * MINUTE},
+    }]
+
+
+def test_a_total_put_back_on_a_date_already_saved_is_dropped_at_its_end():
+    c = Client(db_before_0004(), now_ms=at(PUNE, "2026-11-15T09:02"))
+    seed = Seed(c.db)
+    tracker_id, ids = seed.tracker(OWNER, "Reading", 1)
+    seed.saved_day(tracker_id, "2026-11-15", c.now - DAY, {ids[0]: HOUR})
+    migrate(c.db)
+    c.ok("POST", f"/trackers/reading/timers/{ids[0]}/start")
+    c.advance(MINUTE)
+    c.ok("POST", f"/trackers/reading/timers/{ids[0]}/stop")
+    c.db.executescript("UPDATE trackers SET kind = 'daily_log'")
+    c.advance(DAY)
+    assert [(d["date"], d["values"]) for d in c.history("reading")["days"]] == [("2026-11-15", {str(ids[0]): HOUR})]
+    assert c.tracker("reading")["timers"][0]["acc_ms"] == 0
 
 
 def test_migration_keeps_every_tracker_named_day_a_daily_log_when_there_are_several():
     db = db_before_0004()
     seed = Seed(db)
-    for name in ("Day", "day", "DAY", "Days", "Day 2", "Workday"):
+    for name in ("Day", "day", "DAY", " Day ", "Days", "Day 2", "Workday"):
         seed.tracker(OWNER, name, 1)
     migrate(db)
     assert kinds(db) == {
         f"{OWNER}:day": DAILY, f"{OWNER}:day-2": DAILY, f"{OWNER}:day-2-2": DAILY,
-        f"{OWNER}:days": TOTAL, f"{OWNER}:day-2-2-2": TOTAL, f"{OWNER}:workday": TOTAL,
+        f"{OWNER}:-day-": DAILY, f"{OWNER}:days": TOTAL, f"{OWNER}:day-2-2-2": TOTAL, f"{OWNER}:workday": TOTAL,
     }
-    assert [r["name"] for r in query(db, "SELECT name FROM trackers WHERE kind = 'daily_log' ORDER BY id")] == ["Day", "day", "DAY"]
+    assert [r["name"] for r in query(db, "SELECT name FROM trackers WHERE kind = 'daily_log' ORDER BY id")] == ["Day", "day", "DAY", " Day "]
 
 
 def test_migration_on_an_empty_database_and_a_tracker_made_after_it():

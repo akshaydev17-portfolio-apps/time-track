@@ -7,7 +7,7 @@ import { dateLabel, plural } from '../../lib/format';
 import { isTotal } from '../../lib/kinds';
 import { chartsHref, homeHref, slugOf } from '../../lib/paths';
 import { cardClock, cardMode, dayPanel, RENAME_HINT, settled, totalPanel, trackerView, type DayButton } from '../../lib/views';
-import { dayStamp } from '../../lib/zones';
+import { browserZone, dayStamp, localDate } from '../../lib/zones';
 import { ConfirmDialog } from '../components/Dialog';
 import Masthead from '../components/Masthead';
 import { ChartIcon, ControlBar, KindBadge, Pill, RenameGrid, TimerCard, useTick } from '../components/parts';
@@ -107,7 +107,7 @@ export default function TrackerPage() {
     setConfirm(null);
     if (c.kind === 'clear') void run((at) => api.timerAction(s, c.id, 'clear', at));
     else if (c.kind === 'clear-all') void run((at) => api.trackerAction(s, 'clear-all', at));
-    else if (c.kind === 'remove') void run(() => api.removeTimer(s, c.id));
+    else if (c.kind === 'remove') void run(() => api.removeTimer(s, c.id, total ? localDate(serverNow(), browserZone()) : undefined));
     else void run(() => api.discardDay(s));
   };
 

@@ -15,7 +15,6 @@ ONE_DAY_PER_DATE = "One day per date:"
 TIMER_CAP = f"{rules.MAX_TIMERS} of {rules.MAX_TIMERS}: the most a tracker holds."
 LAST_TIMER = "A tracker keeps at least one timer."
 NO_DAYS = "This tracker is a Running total: it has no days. Its timers keep adding up."
-KIND_FIXED = "A tracker's kind is fixed when it is created."
 
 
 def _is_total(tracker: dict) -> bool:
@@ -142,15 +141,6 @@ async def create_tracker(db, user_id: int, body: dict, now_ms: int) -> dict:
             continue
         return await get_tracker(db, user_id, slug, now_ms)
     raise Conflict("Another tracker took that name just now. Try again.", "slug_taken")
-
-
-async def change_tracker(db, user_id: int, slug: str, body: dict) -> dict:
-    """Nothing about a tracker changes after it is created, its kind least of all: a request
-    that names a kind, the one it has or another, is refused as such."""
-    await _tracker(db, user_id, slug)
-    if "kind" in body:
-        raise Conflict(KIND_FIXED, "kind_fixed")
-    raise Invalid("Nothing about a tracker can be changed here.", "nothing_to_change")
 
 
 async def delete_tracker(db, user_id: int, slug: str) -> None:
@@ -280,12 +270,14 @@ async def add_timer(db, user_id: int, slug: str, now_ms: int) -> dict:
     return await get_tracker(db, user_id, slug, now_ms)
 
 
-async def remove_timer(db, user_id: int, slug: str, timer_id: int, now_ms: int) -> dict:
+async def remove_timer(db, user_id: int, slug: str, timer_id: int, body: dict, now_ms: int) -> dict:
+    """Remove a timer, marked with the date it went: a Daily log's open day's date, or for a
+    Running total, which has no day, the local date the request names (``rules.removal_date``)."""
     tracker, state = await _live(db, user_id, slug, now_ms)
     timer = _timer(state, timer_id)
     if len(state["tracker"]["timers"]) <= 1:
         raise Conflict(LAST_TIMER, "last_timer")
-    removed_on = rules.utc_date(now_ms) if _is_total(tracker) else state["tracker"]["open_day"]["date"]
+    removed_on = rules.removal_date(body, now_ms) if _is_total(tracker) else state["tracker"]["open_day"]["date"]
     await store.remove_timer(db, tracker["id"], timer["id"], removed_on)
     after = await get_tracker(db, user_id, slug, now_ms)
     if any(t["id"] == timer["id"] for t in after["tracker"]["timers"]):

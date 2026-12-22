@@ -48,10 +48,9 @@ Three things about the existing app shaped the build:
 
 **Which existing trackers become a Running total**
 
-1. For each user who has a tracker named "Day" (in any capitals): those stay a Daily log and
-   that user's other trackers become a Running total. A user with no tracker named "Day"
-   keeps every tracker a Daily log. *(chosen)*
-2. Every tracker not named "Day" becomes a Running total, for every user.
+1. Every tracker not named "Day" becomes a Running total, for every user. *(chosen)*
+2. The same, but only for users who have a tracker named "Day"; everyone else's trackers all
+   stay Daily logs.
 3. One tracker named "Day" in the whole database stays a Daily log; with more than one or
    none the migration stops.
 
@@ -84,10 +83,9 @@ values. `POST /trackers` takes `kind`; a value outside the list is refused with 
 `kind_invalid` and nothing is created; a request with no `kind` creates a Daily log. The list
 lives in `backend/time_track/rules.py` and `frontend/lib/kinds.ts`.
 
-**Fixed after creation.** No page has a control that changes it. `PATCH /trackers/{slug}`
-exists only to say so: with `kind` in the body it answers 409 `kind_fixed`, whichever kind is
-asked for, and nothing else is changeable through it. A `kind` sent to any other route is
-ignored.
+**Fixed after creation.** No page has a control that changes it and no route changes it: a
+method the tracker's path does not support, `PATCH` among them, answers 405, and a `kind` sent
+to any route but `POST /trackers` is ignored.
 
 **Daily log** is the behaviour from before this record, unchanged.
 
@@ -109,10 +107,11 @@ never shows the holder: a Running total answers `phase: "live"`, `open_day: null
 **Migration `0004_tracker_kind.sql`.** One file, additive:
 
 1. Adds the column; every existing tracker is a Daily log at that instant.
-2. For each user with a tracker named "Day" (compared in lower case), every other tracker of
-   that user becomes a Running total. Several trackers named "Day", "day" or "DAY" all stay a
-   Daily log. A user with no such tracker is left alone, because there is no name to go by and
-   turning off someone's days on a guess is the one change here that cannot be seen coming.
+2. Every tracker, of every user, whose name is not "Day" becomes a Running total. The name is
+   compared with surrounding spaces and letter case set aside, so "day" and " Day " count as
+   "Day". This is the owner's rule, "Only the "Day" one becomes the daily log labelled tracker".
+   If several trackers are named "Day", they all stay Daily logs. If none is, every existing
+   tracker becomes a Running total.
 3. For trackers that just became a Running total, an open day already past its end is closed
    into History exactly as the Worker closes one (a running timer counts up to the day's end
    and no further), so that old time is not carried into the total. Days still inside their
@@ -140,9 +139,11 @@ that cannot be created, listed or charted.
 
 ## Rejected options and why
 
-Each was weighed and rejected by the implementer while building; the owner has not ruled on
-them and can reopen any.
+The first below was ruled out by the owner's rule. Each of the others was weighed and rejected
+by the implementer while building; the owner has not ruled on them and can reopen any.
 
+- **Convert only for users who have a "Day" tracker.** The owner's rule is that only the "Day"
+  one is a Daily log. It makes no exception for a user who has none.
 - **A second pair of tables.** Every timer statement, the read of a tracker and the list
   would each need a second form, and the migration would have to move live values between
   tables. Moving them is where a running timer's time could be lost.
@@ -150,8 +151,6 @@ them and can reopen any.
   only if its end had passed, so this looks safe, but the row's date would occupy a date in
   History's one-day-per-date rule for ever, and the API would have to hide a date, a zone and
   an end that mean nothing. Reading the kind says what is meant.
-- **Convert everything not named "Day", for every user.** A user who never had a "Day"
-  tracker would lose the day behaviour on all of theirs with no tracker left that has it.
 - **Stop the migration when "Day" is not unique.** A migration that fails stops the whole
   deploy; the rule above has an answer for each case instead.
 - **Close every open day at migration.** A timer running at that moment would be stopped and
@@ -167,18 +166,33 @@ them and can reopen any.
 ## Consequences
 
 - A Daily log behaves as every tracker did before. The tests written for that behaviour pass
-  unchanged, apart from one that builds a database from migration files and now applies 0004
-  as well.
-- For the owner, at the release: "Day" keeps its day, its running timers and its History.
-  Every other tracker becomes a Running total: one with a day open keeps those times as its
-  starting totals and a running timer keeps running; one with no day open starts at zero; all
-  of them keep their saved days, readable on the Charts page under the "before" heading.
+  unchanged, apart from one that builds a database from migration files: it now applies 0004 as
+  well, and names its trackers "Day" so that they stay Daily logs.
+- At the release, a tracker named "Day" keeps its day, its running timers and its History.
+  Every other tracker, of every user, becomes a Running total: one with a day open keeps those
+  times as its starting totals and a running timer keeps running; one with no day open starts
+  at zero; all of them keep their saved days, readable on the Charts page under the "before"
+  heading.
 - The kind of a tracker cannot be changed. A wrong choice means creating another tracker.
   Changing it later needs its own decision about what happens to an open day and to History.
+- **Putting back a tracker the migration converted wrongly** takes a follow-up migration that
+  sets its `kind` back to `daily_log`. Its saved days stay throughout. The times added
+  meanwhile sit in its holder row, which the Daily log rules then treat as an open day, under
+  the holder's date and with the holder's end: the end of the day that was carried over, or 24
+  hours after the holder was made. Before that end the tracker shows an open day with those
+  times. Once it has passed, the next request closes it and saves the times as one day, with a
+  timer still running counted only up to that end. So what can be lost is a running timer's
+  time past the end, and all the times added meanwhile if the holder's date is already a saved
+  day, because the holder is then dropped without being saved. A follow-up migration that must
+  keep those has to stop the timers and copy the times out of `open_day_timers` first.
 - A Running total's timers never stop by themselves. One left running for a month reads a
   month.
-- A removed timer in a Running total is hidden from its saved days from the UTC date of the
-  removal on, the same rule a Daily log applies with its day's date.
+- A timer removed from a Running total keeps its saved days, if it has any, and is marked with
+  the date of the removal: the browser sends its local calendar date, the server refuses one
+  that is malformed or is not today in any time zone, and uses the UTC date when none is sent.
+  The Charts page uses that date only as a flag and a label ("Removed" and the date); the
+  timer's graph ends at its last saved day, whatever the date is. A Daily log marks a removed
+  timer with its open day's date, and its graph ends the same way.
 - **If the Worker deploy fails after the migration.** The previous Worker never reads `kind`
   and its statements still fit the tables, so the app keeps working and behaves as before the
   release for every tracker, including the ones marked Running total: their open days close
@@ -206,14 +220,16 @@ them and can reopen any.
 
 ## Evidence
 
-- `backend/test/test_kinds.py`: creation with each kind and with invalid values, the refusal
-  to change a kind, a Running total across every route and up to 400 days, and the migration
-  over a seeded database (Day mid-day, a tracker with an open day and History, History only,
-  empty, a discarded day, a day past its end, a user with no "Day", several "Day"s, an empty
-  database, and the previous Worker's statements on the migrated tables).
+- `backend/test/test_kinds.py`: creation with each kind and with invalid values, that no
+  route changes a kind, a Running total across every route and up to 400 days, the date a
+  removed timer is marked with, and the migration over a seeded database (Day mid-day, a
+  tracker with an open day and History, History only, empty, a discarded day, a day past its
+  end, a user with no "Day", no "Day" at all, several "Day"s, a converted tracker put back, an
+  empty database, and the previous Worker's statements on the migrated tables).
 - `frontend/lib/lib.test.ts` and `frontend/views.test.mjs`: the kinds list, the views of each
-  kind, the form's dropdown, the pill in the three places, and a Running total left for three
-  days in a real browser.
+  kind, the form's dropdown, the pill in the three places, a Running total left for three days
+  in a real browser, its Charts page when the totals cannot be read or the tracker is gone, and
+  the delete warning of each kind.
 - The migration applied with `wrangler d1 migrations apply --local` to a D1 seeded with
   synthetic trackers, and the previous release's test suite run against the migrated schema;
   both are quoted in the pull request that added this record.

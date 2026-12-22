@@ -3,8 +3,9 @@
 Time Track: multi-timer day tracker at akshayprabhakant.com/time-track (Cloudflare Worker + D1, Access sign-in).
 
 - A **Tracker** holds 1 to 15 **Timers** and has a **kind**, chosen from a dropdown when it
-  is created and fixed after that: **Daily log** or **Running total**. The kind shows as a
-  pill beside the tracker's name on its page, on its Charts page and on the Trackers list.
+  is created: **Daily log** or **Running total**. It is fixed after that: no page and no API
+  route changes it. The kind shows as a pill beside the tracker's name on its page, on its
+  Charts page and on the Trackers list.
 - **Running total**: no days. Its timers keep adding up until you clear them; there is no
   Start today, and nothing stops, saves or resets them. Its Charts page shows each timer's
   total, and below that any days it saved before it became a Running total.

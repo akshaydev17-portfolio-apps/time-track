@@ -112,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"signed_out": True})
         if not SESSION["signed_in"]:
             return self._send(302, None, {"Location": ACCESS_LOGIN})
-        body = decode_body(raw) if self.command in ("POST", "PUT", "PATCH") else None
+        body = decode_body(raw) if self.command in ("POST", "PUT", "PATCH", "DELETE") else None
         try:
             with LOCK:
                 status, payload = asyncio.run(handle(

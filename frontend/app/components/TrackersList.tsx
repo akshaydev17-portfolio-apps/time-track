@@ -6,7 +6,7 @@ import { serverNow } from '../../lib/clock';
 import { plural } from '../../lib/format';
 import { chartsHref, newHref, trackerHref } from '../../lib/paths';
 import type { TrackerSummary } from '../../lib/types';
-import { listPill } from '../../lib/views';
+import { deleteWarning, listPill } from '../../lib/views';
 import { ConfirmDialog } from './Dialog';
 import { ChartIcon, KindBadge, Pill, useTick } from './parts';
 
@@ -56,7 +56,7 @@ export default function TrackersList({ initial, onError }: { initial: TrackerSum
       )}
       {deleting && (
         <ConfirmDialog
-          body={`${deleting.name} and every day in it are deleted for good.`}
+          body={deleteWarning(deleting)}
           ok="Delete tracker"
           onCancel={() => setDeleting(null)}
           onOk={() => {

@@ -25,7 +25,7 @@ def _response(status: int, body: dict | None) -> Response:
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
         method = str(request.method).upper()
-        body = decode_body(str(await request.text())) if method in ("POST", "PUT", "PATCH") else None
+        body = decode_body(str(await request.text())) if method in ("POST", "PUT", "PATCH", "DELETE") else None
         path = request_path(request)
         email = await access_identity(getattr(self, "ctx", None), path)
         status, payload = await handle(

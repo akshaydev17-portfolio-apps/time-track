@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dateLabel, dateOf, dayNumber, displayPieces, dur, median, timeParts, untilLabel } from './format.ts';
 import { clockTime, dayStamp, localDate, momentLabel, zoneLabel, zoneMidnight } from './zones.ts';
-import { cardClock, cardMode, dayPanel, listPill, runningTotals, settled, totalPanel, trackerView } from './views.ts';
+import { cardClock, cardMode, dayPanel, deleteWarning, listPill, runningTotals, settled, totalPanel, trackerView } from './views.ts';
 import { DEFAULT_KIND, KINDS, isTotal, kindInfo, parseKind } from './kinds.ts';
 import { charts, hoursToFit, medianNote, previousTip, previousWeekMedian, rangeDays, toggleAll, toggleOne } from './charts.ts';
 import { freshDemo, parseDemo } from './demo.ts';
@@ -217,6 +217,12 @@ test('Trackers list pills: a Running total says how many timers run, never a day
   assert.deepEqual(listPill({ ...base, running: 1, saved_date: '2026-11-14' }, NOW), { tone: 'live', text: '1 running' }, 'the days it saved before are not its state');
   // a Daily log's row is as it was
   assert.deepEqual(listPillPlain({ ...base, kind: 'daily_log' }, NOW), { tone: '', text: 'New · not started yet' });
+});
+
+test('deleting a tracker: the warning names what its kind loses', () => {
+  const base = { slug: 'reading', name: 'Reading', timer_count: 3, running: 0, last_outcome: null, saved_date: null, open_day: null } as const;
+  assert.equal(deleteWarning({ ...base, kind: 'daily_log' }), 'Reading and every day in it are deleted for good.');
+  assert.equal(deleteWarning({ ...base, kind: 'running_total' }), 'Reading and the totals its timers have added up to are deleted for good, with any days it saved before.');
 });
 
 test('running totals: each timer\'s time now, its share of the largest, and the sum', () => {

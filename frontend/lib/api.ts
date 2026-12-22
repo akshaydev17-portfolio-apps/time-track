@@ -79,7 +79,9 @@ export const timerAction = (slug: string, id: number, action: 'start' | 'stop' |
   request<TrackerResponse>('POST', `/trackers/${e(slug)}/timers/${id}/${action}`, { pressed_at_ms: pressedAt });
 export const addTimer = (slug: string) => request<TrackerResponse>('POST', `/trackers/${e(slug)}/timers`);
 export const renameTimer = (slug: string, id: number, name: string) => request<TrackerResponse>('PATCH', `/trackers/${e(slug)}/timers/${id}`, { name });
-export const removeTimer = (slug: string, id: number) => request<TrackerResponse>('DELETE', `/trackers/${e(slug)}/timers/${id}`);
+/** `date` is the browser's local date, which a Running total marks the removed timer with; a Daily log uses its day's. */
+export const removeTimer = (slug: string, id: number, date?: string) =>
+  request<TrackerResponse>('DELETE', `/trackers/${e(slug)}/timers/${id}`, date === undefined ? undefined : { date });
 
 /**
  * Sign out. Access's logout endpoint has no return target, so it is called in the background

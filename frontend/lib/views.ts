@@ -145,6 +145,12 @@ export function listPill(s: TrackerSummary, nowMs: number): Pill {
   return { tone: '', text: s.last_outcome === null ? 'New · not started yet' : 'No open day' };
 }
 
+/** What deleting a tracker takes with it: a Daily log's days, or a Running total's totals. */
+export function deleteWarning(s: TrackerSummary): string {
+  if (isTotal(s)) return `${s.name} and the totals its timers have added up to are deleted for good, with any days it saved before.`;
+  return `${s.name} and every day in it are deleted for good.`;
+}
+
 export const RENAME_HINT: Record<CardMode, string> = {
   live: 'Rename, remove or add timers here, up to 15.',
   grey: 'Greyed out until Start today.',

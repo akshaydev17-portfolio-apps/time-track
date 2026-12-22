@@ -94,9 +94,10 @@ export default function ChartsPage() {
   return (
     <div className="pw">
       <Masthead session="signed-in" email={email} tail={tail} />
-      {problem === 'expired' && <div className="banner" role="alert">Your sign-in expired.<a className="linkbtn" href={SIGN_IN_HREF}>Sign in again</a></div>}
-      {problem === 'missing' && <div className="card empty"><p>No such tracker. <a className="inl" href={homeHref()}>Back to your trackers</a>.</p></div>}
+      {(problem === 'expired' || live.expired) && <div className="banner" role="alert">Your sign-in expired.<a className="linkbtn" href={SIGN_IN_HREF}>Sign in again</a></div>}
+      {(problem === 'missing' || live.missing) && <div className="card empty"><p>No such tracker. <a className="inl" href={homeHref()}>Back to your trackers</a>.</p></div>}
       {problem && problem !== 'expired' && problem !== 'missing' && <div className="banner" role="alert">{problem}</div>}
+      {live.error && <div className="banner" role="alert">{live.error}{live.tracker && <button type="button" className="linkbtn" onClick={live.clearError}>Dismiss</button>}</div>}
       {!problem && !history && <p className="loading">Loading…</p>}
       {history && !total && (
         <>
@@ -115,7 +116,7 @@ export default function ChartsPage() {
           )}
         </>
       )}
-      {history && total && (
+      {history && total && !live.missing && (
         <>
           <div className="thead">
             <h2>{history.name} · charts</h2>
@@ -125,8 +126,8 @@ export default function ChartsPage() {
             </div>
           </div>
           <p className="gnote">A Running total saves no days, so there is no day-by-day graph. Each timer shows what it has added up to so far; its bar compares it with the largest.</p>
-          {live.expired && <div className="banner" role="alert">Your sign-in expired.<a className="linkbtn" href={SIGN_IN_HREF}>Sign in again</a></div>}
-          {live.tracker ? <RunningTotals timers={live.tracker.timers} clock={serverNow} /> : <p className="loading">Loading…</p>}
+          {live.tracker && <RunningTotals timers={live.tracker.timers} clock={serverNow} />}
+          {!live.tracker && !live.expired && !live.error && <p className="loading">Loading…</p>}
           {data && (
             <section className="gsec before">
               <div className="ps">

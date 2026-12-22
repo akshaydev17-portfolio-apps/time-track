@@ -683,14 +683,6 @@ test('a tracker\'s kind: chosen in the form, shown on the list, the tracker page
   await btn(page, 'Stop Guitar').click();
   await btn(page, 'Resume Guitar').waitFor();
 
-  // its kind is fixed: the API refuses a change, whichever kind is asked for
-  for (const asked of ['daily_log', 'running_total']) {
-    const refused = await fetch(`${api}/time-track/api/trackers/lifetime`, {
-      method: 'PATCH', headers: { 'content-type': 'application/json', origin: app }, body: JSON.stringify({ kind: asked }),
-    });
-    assert.deepEqual([refused.status, await refused.json()], [409, { error: 'A tracker\'s kind is fixed when it is created.', code: 'kind_fixed' }]);
-  }
-
   // ── its Charts page: what each timer has added up to, no day graphs ──────
   await page.getByRole('link', { name: 'Charts' }).click();
   await page.waitForURL(/\/time-track\/lifetime\/charts$/);
@@ -735,6 +727,33 @@ test('a tracker\'s kind: chosen in the form, shown on the list, the tracker page
   await btn(page, 'Start Piano').click();
   await text(page, 'Running total · 1 running');
 
+  // a timer removed at 2 am in Pune, still the day before in UTC, is marked with Pune's date
+  await serverAt(Date.parse('2026-12-05T02:00:00+05:30'));
+  await page.reload();
+  await page.locator('.rn-f', { has: page.getByLabel('Name for timer 2', { exact: true }) }).getByRole('button', { name: 'Remove' }).click();
+  await page.locator('.dlg').getByRole('button', { name: 'Remove timer' }).click();
+  await text(page, '1 of 15 timers');
+  await page.getByRole('link', { name: 'Charts' }).click();
+  await text(page, 'Removed Sat 5 Dec. Its saved days stay.');
+
+  // ── its Charts page says why when the totals cannot be read, and when the tracker is gone ──
+  // (its own tab: the failed requests below are the point, so its console is not watched)
+  const other = await page.context().newPage();
+  const cors = { 'access-control-allow-origin': app, 'access-control-allow-credentials': 'true' };
+  let answer = { status: 500, headers: cors, json: { error: 'internal error' } };
+  await other.route(`${api}/time-track/api/trackers/lifetime`, (route) => (answer ? route.fulfill(answer) : route.continue()));
+  await other.goto(`${app}/time-track/lifetime/charts`);
+  await text(other, 'internal error');
+  assert.equal(await other.getByText('Loading…').count(), 0);
+  await look(other, 'v14-running-total-charts-error');
+  answer = null;
+  await other.locator('.totals .tot.run').waitFor();
+  assert.equal(await other.getByText('internal error').count(), 0, 'the next good answer clears it');
+  answer = { status: 401, headers: cors, json: { error: 'not signed in' } };
+  await text(other, 'Your sign-in expired.');
+  assert.equal(await other.locator('.banner').count(), 1);
+  answer = null;
+
   // ── 2 · Trackers: every row carries its kind as a pill ───────────────────
   await page.locator('.sp-trail').getByRole('link', { name: 'Trackers' }).click();
   await text(page, 'Your trackers');
@@ -762,6 +781,17 @@ test('a tracker\'s kind: chosen in the form, shown on the list, the tracker page
   assert.equal(await page.locator('.totals').count(), 0);
   assert.equal(await page.locator('.grow.total').count(), 1);
   await look(page, 'v11-charts-daily-log-kind');
+
+  // ── deleting a Running total says its totals go; its Charts page elsewhere says it is gone ──
+  await page.locator('.sp-trail').getByRole('link', { name: 'Trackers' }).click();
+  await row('Lifetime').getByRole('button', { name: 'Delete' }).click();
+  await text(page, 'Lifetime and the totals its timers have added up to are deleted for good, with any days it saved before.');
+  await look(page, 'v9-dialog-delete-running-total');
+  await page.locator('.dlg').getByRole('button', { name: 'Delete tracker' }).click();
+  await row('Lifetime').waitFor({ state: 'detached' });
+  await text(other, 'No such tracker.');
+  assert.equal(await other.getByText('Loading…').count(), 0);
+  assert.equal(await other.locator('.totals').count(), 0);
 
   await page.context().close();
   await dev('/__dev/session', { signed_in: false });
