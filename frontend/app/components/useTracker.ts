@@ -7,7 +7,7 @@ import { LOADING, changed, changeFailed, dismissed, pollFailed, polled, pressed,
 import type { TimerAction } from '../../lib/timers';
 import type { TrackerResponse } from '../../lib/types';
 
-/** How often a visible tracker page asks the server for changes made on other devices. */
+/** How often a visible tracker page, or a Running total's Charts page, asks the server for changes made on other devices. */
 export const POLL_MS = 3000;
 const CHANNEL = 'time-track';
 

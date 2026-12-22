@@ -10,7 +10,7 @@ Time Track: multi-timer day tracker at akshayprabhakant.com/time-track (Cloudfla
   Start today, and nothing stops, saves or resets them. Its Charts page shows each timer's
   total, and below that any days it saved before it became a Running total.
 - **Daily log**: **Start today** opens a **Day** for today's date, stamped with the date and
-  time zone where it was pressed; one day per date. The next three points are about it.
+  time zone where it was pressed; one day per date. The next two points are about it.
 - That **Open day** lasts exactly 24 hours from the moment it started, whatever the clock
   read then (start at 11:59 pm, and it ends at 11:59 pm the next day). At its end it closes
   itself: every running timer stops at the end, the day is saved into **History** and onto

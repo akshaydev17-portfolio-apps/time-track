@@ -8,7 +8,7 @@ the same as one that does not exist.
 from __future__ import annotations
 
 from . import rules, store
-from .errors import Conflict, Invalid, NotFound
+from .errors import Conflict, NotFound
 
 DAY_OPEN = "This day is still open. The next one starts once it ends, 24 hours after it began."
 ONE_DAY_PER_DATE = "One day per date:"

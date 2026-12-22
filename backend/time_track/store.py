@@ -381,8 +381,9 @@ async def add_timer(db, tracker_id: int, cap: int, now_ms: int) -> bool:
 
 
 async def remove_timer(db, tracker_id: int, timer_id: int, removed_on: str) -> None:
-    """Drop the timer and its time today. One with saved days stays, marked removed, so its
-    graph stays on the Charts page; one without is deleted. The last timer always stays."""
+    """Drop the timer and its unsaved time (the open day's, or a Running total's). One with
+    saved days stays, marked removed, so its graph stays on the Charts page; one without is
+    deleted. The last timer always stays."""
     await db.batch([
         db.prepare(
             f"DELETE FROM open_day_timers WHERE tracker_id = ? AND timer_id = ? AND {_CURRENT_COUNT} > 1"

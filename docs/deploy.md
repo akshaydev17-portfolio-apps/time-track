@@ -23,8 +23,9 @@ No site-wide path (`/api/*`, `/_next/*`, `/vendors/*`) is claimed: the export's 
 under `/time-track/_next/`.
 
 Cost: Workers Free and D1's free tier. No Durable Objects or other paid feature. A visible
-tracker page asks the API every 3 s (only while the tab is visible), so one tab left open and
-visible all day is about 29,000 requests, against the free plan's 100,000 a day.
+tracker page, or a Running total's Charts page, asks the API every 3 s (only while the tab is
+visible), so one tab left open and visible all day is about 29,000 requests, against the free
+plan's 100,000 a day.
 
 ## A. Cloudflare Access (done; the repo itself never changes Access)
 
