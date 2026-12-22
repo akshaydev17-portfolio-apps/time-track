@@ -1030,6 +1030,15 @@ test('adjust time: the signed-in owner adds time to one timer or takes time off 
   await panel.getByRole('button', { name: 'Undo +1 h 20 m on Bath', exact: true }).click();
   await said('alert', 'Bath has 00:05:00, so 1 h 20 m cannot be taken off it.');
   assert.equal(await list.count(), 3);
+  // and says so beside whatever is wrong with the amount typed, whichever sign is chosen then
+  await amount('subtract', '', '10');
+  await said('alert', 'Bath has 00:05:00, so 10 m cannot be taken off it.');
+  assert.equal(await panel.getByRole('alert').count(), 1);
+  await panel.getByRole('button', { name: 'Undo +1 h 20 m on Bath', exact: true }).click();
+  await said('alert', 'Bath has 00:05:00, so 1 h 20 m cannot be taken off it.');
+  await said('alert', 'Bath has 00:05:00, so 10 m cannot be taken off it.');
+  await panel.getByRole('button', { name: '+ Add', exact: true }).click();
+  assert.deepEqual((await panel.getByRole('alert').allTextContents()).map((t) => t.replace(/\u00a0/g, ' ')), ['Bath has 00:05:00, so 1 h 20 m cannot be taken off it.']);
 
   // a running timer takes the amount and keeps running
   await btn(page, 'Resume Bath').click();
@@ -1113,12 +1122,12 @@ test('adjust time: the signed-in owner adds time to one timer or takes time off 
 
   await page.context().close();
   await dev('/__dev/session', { signed_in: false });
-  // Chrome logs every refused request: the two refusals this test asked the server for (the
-  // adjustment that no longer fitted, the undo below zero) are the only errors there may be
+  // Chrome logs every refused request: the refusals this test asked the server for (the
+  // adjustment that no longer fitted, the undo below zero twice) are the only errors there may be
   const refusals = errors.splice(0);
   const asked = /\/time-track\/corrections: Failed to load resource: the server responded with a status of 409 \(Conflict\)$/;
   assert.deepEqual(refusals.filter((e) => !asked.test(e)), []);
-  assert.equal(refusals.length, 2);
+  assert.equal(refusals.length, 3);
 });
 
 test('adjust time: the form never moves to another day or timer, and says when an answer or the saved days did not come', async () => {

@@ -10,7 +10,7 @@ import type { HistoryResponse, Tracker, TrackerResponse } from '../../lib/types'
 import { browserZone } from '../../lib/zones';
 
 type Run = (call: (at: number) => Promise<TrackerResponse>, action?: undefined, quiet?: boolean) => Promise<api.ApiError | null>;
-type Note = { ok: boolean; text: string; belowZero?: boolean } | null;
+type Note = { ok: boolean; text: string; applyBelowZero?: boolean } | null;
 
 /**
  * Adjust time: the signed-in owner adds time to one timer or takes time off it, by hand.
@@ -74,7 +74,7 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
   const chooseSign = (next: Sign) => {
     pinTarget();
     setSign(next);
-    if (note?.belowZero) setNote(null);
+    if (note?.applyBelowZero) setNote(null);
   };
   const releaseTarget = () => {
     setDayKey(null);
@@ -93,13 +93,13 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
   const label = (id: number) => day?.timers.find((t) => t.id === id)?.label ?? 'A removed timer';
   const where = total || !day ? '' : ` on ${day.open ? 'the open day' : day.label}`;
 
-  const send = async (call: () => Promise<TrackerResponse>, done: string) => {
+  const send = async (call: () => Promise<TrackerResponse>, done: string, applying = false) => {
     setBusy(true);
     setNote(null);
     const failed = await run(call, undefined, true);
     setBusy(false);
     if (failed?.signedOut || failed?.status === 401) return; // the page says the sign-in expired
-    setNote(failed ? { ok: false, text: failed.status === 0 ? NO_ANSWER_NOTE : failed.message, belowZero: failed.code === 'below_zero' } : { ok: true, text: done });
+    setNote(failed ? { ok: false, text: failed.status === 0 ? NO_ANSWER_NOTE : failed.message, applyBelowZero: applying && failed.code === 'below_zero' } : { ok: true, text: done });
     if (!failed) {
       setHours('');
       setMinutes('');
@@ -108,7 +108,7 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
   };
   const apply = () => {
     if (!day || !timer || !preview?.ok || blocked || outdated) return;
-    void send(() => api.adjustTimer(slug, timer.id, day.date, preview.deltaMs), `${doneNote(timer.label, preview.deltaMs)}`);
+    void send(() => api.adjustTimer(slug, timer.id, day.date, preview.deltaMs), doneNote(timer.label, preview.deltaMs), true);
   };
 
   return (
@@ -223,7 +223,7 @@ export default function AdjustPanel({ slug, tracker, run, now }: { slug: string;
                   </span>
                 </p>
               )}
-              {note && !(note.belowZero && blocked) && (
+              {note && !(note.applyBelowZero && blocked) && (
                 <p className={`why ${note.ok ? 'good' : 'bad'}`} role={note.ok ? 'status' : 'alert'}>{note.text}</p>
               )}
               {blocked && <p className="why bad" role="alert">{blocked}</p>}
