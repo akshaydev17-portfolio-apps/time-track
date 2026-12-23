@@ -4,10 +4,10 @@ import { dateLabel, dateOf, dayNumber, displayPieces, dur, median, timeParts, un
 import { clockTime, dayStamp, localDate, momentLabel, zoneLabel, zoneMidnight } from './zones.ts';
 import { cardClock, cardMode, dayPanel, deleteWarning, listPill, runningTotals, settled, totalPanel, trackerView } from './views.ts';
 import { DEFAULT_KIND, KINDS, isTotal, kindInfo, parseKind } from './kinds.ts';
-import { charts, hoursToFit, medianNote, previousTip, previousWeekMedian, rangeDays, toggleAll, toggleOne } from './charts.ts';
+import { charts, hoursToFit, last7DayMedian, last7Note, last7Tip, medianNote, rangeDays, toggleAll, toggleOne } from './charts.ts';
 import { freshDemo, parseDemo } from './demo.ts';
 import { applyTimers } from './timers.ts';
-import { SAMPLE_DAYS } from './sample.ts';
+import { SAMPLE_DAYS, SAMPLE_LAST7 } from './sample.ts';
 import { slugOf } from './paths.ts';
 import { better, sampleOf } from './clock.ts';
 import { ApiError } from './api.ts';
@@ -314,58 +314,78 @@ test('charts: a removed timer draws nothing after its last saved day', () => {
   assert.equal(medianNote(0, 'all'), 'No saved days in all saved days');
 });
 
-// ── the previous week's median line ──────────────────────────────────────────
+// ── the last 7 day median line ───────────────────────────────────────────────
 
-test('previous week: the 7 days before a date, the date itself and day 8 left out', () => {
-  // days 1..9 hold 10, 20, ..., 90; the 9th looks back to days 2..8, the 8th to days 1..7
+/** The rule this line had before 2026-12-23: the 7 days before a date, the date left out. */
+const dayLeftOut = (values: Map<number, number>, day: number): number | null =>
+  median([1, 2, 3, 4, 5, 6, 7].flatMap((back) => (values.has(day - back) ? [values.get(day - back)!] : [])));
+
+test('last 7 day median: a date and the 6 days before it; the day 7 back is left out', () => {
+  // days 1..9 hold 10, 20, ..., 90
   const values = new Map(Array.from({ length: 9 }, (_, i) => [i + 1, (i + 1) * 10]));
-  const out = previousWeekMedian(values, [1, 2, 8, 9]);
-  // 2nd: day 1 alone = 10. 8th: days 1..7 = 10..70, median 40. 9th: days 2..8 = 20..80, median 50;
-  // day 1 is 8 days back and stays out (with it the median of 10..80 would be 45)
-  assert.deepEqual(out, [null, 10, 40, 50]);
+  // 1st: itself = 10. 2nd: 10, 20 → 15. 8th: days 2..8 = 20..80 → 50; day 1 is 7 days back and
+  // stays out (with it the median of 10..80 would be 45). 9th: days 3..9 = 30..90 → 60
+  assert.deepEqual(last7DayMedian(values, [1, 2, 8, 9]), [10, 15, 50, 60]);
 });
 
-test('previous week: an unsaved day is not counted, nor drawn', () => {
+test('last 7 day median: the day itself is counted, so the window is d - 6 to d and not d - 7 to d - 1', () => {
+  // days 15..22 hold 0, 10, 20, 30, 40, 50, 60, 200
+  const values = new Map([[15, 0], [16, 10], [17, 20], [18, 30], [19, 40], [20, 50], [21, 60], [22, 200]]);
+  // the 22nd counts 22, 21, 20, 19, 18, 17, 16 = 200, 60, 50, 40, 30, 20, 10 → 40
+  const [on22] = last7DayMedian(values, [22]);
+  assert.equal(on22, 40);
+  // the window that left the day out read 15..21 = 0, 10, 20, 30, 40, 50, 60 → 30
+  assert.equal(dayLeftOut(values, 22), 30);
+  assert.notEqual(on22, dayLeftOut(values, 22));
+});
+
+test('last 7 day median: a first saved day has a point, its own value', () => {
+  assert.deepEqual(last7DayMedian(new Map([[5, 42]]), [4, 5, 6]), [null, 42, null]);
+  // and so does the first saved day after a break longer than the window
+  assert.deepEqual(last7DayMedian(new Map([[1, 10], [20, 70]]), [1, 20]), [10, 70]);
+});
+
+test('last 7 day median: an unsaved day is not counted, nor drawn', () => {
   // saved: 1st=10, 2nd=30, 4th=50, 5th=7 (the 3rd was not saved)
   const values = new Map([[1, 10], [2, 30], [4, 50], [5, 7]]);
-  assert.deepEqual(previousWeekMedian(values, [1, 2, 3, 4, 5]), [null, 10, null, 20, 30]);
-  // 4th: days 1 and 2 only, median 20; 5th: days 1, 2, 4 = 10, 30, 50, median 30
+  // 2nd: 10, 30 → 20; 4th: 10, 30, 50 → 30; 5th: 10, 30, 50, 7 → (10 + 30) / 2
+  assert.deepEqual(last7DayMedian(values, [1, 2, 3, 4, 5]), [10, 20, null, 30, 20]);
 });
 
-test('previous week: an even number of days averages the middle two; one day is its own median', () => {
+test('last 7 day median: an even number of days averages the middle two; one day is its own median', () => {
   const values = new Map([[1, 10], [2, 20], [3, 40], [4, 100], [5, 0]]);
-  // 5th looks back at 10, 20, 40, 100: (20 + 40) / 2
-  assert.deepEqual(previousWeekMedian(values, [2, 5]), [10, 30]);
+  // 4th: 10, 20, 40, 100 → (20 + 40) / 2; 5th: 0, 10, 20, 40, 100 → 20
+  assert.deepEqual(last7DayMedian(values, [1, 4, 5]), [10, 30, 20]);
 });
 
-test('previous week: the window reaches before the range start', () => {
+test('last 7 day median: the window reaches before the range start', () => {
   const values = new Map([[1, 60], [3, 120], [5, 30], [10, 90]]);
-  // axis starts on the 10th: its window is days 3..9 = 120 and 30
-  assert.deepEqual(previousWeekMedian(values, [10]), [75]);
+  // axis starts on the 10th: its window is days 4..10 = 30 and 90; the 3rd is 7 days back
+  assert.deepEqual(last7DayMedian(values, [10]), [60]);
 });
 
-test('previous week: the charts line on a 30 day view reads the saved days before the view starts', () => {
+test('last 7 day median: the charts line on a 30 day view reads the saved days before the view starts', () => {
   // saved every 2nd day from 1 Nov to 5 Dec: 18 days, 10 + n minutes on the nth
   const days: HistoryResponse['days'] = [];
   for (let n = 0; n < 18; n++) {
     const date = dateOf(dayNumber('2026-11-01') + 2 * n);
     days.push({ date, tz_label: 'Pune (IST)', values: { '1': (10 + n) * M } });
   }
-  const h: HistoryResponse = { now_ms: NOW, name: 'Day', slug: 'day', timers: [{ id: 1, name: 'T', number: 1, removed_on: null }], days, adjustments: [] };
+  const h: HistoryResponse = { now_ms: NOW, name: 'Day', slug: 'day', kind: 'daily_log', timers: [{ id: 1, name: 'T', number: 1, removed_on: null }], days, adjustments: [] };
   // last saved day: 1 Nov + 34 = 5 Dec; the 30 day view starts 6 Nov, which is not a saved day; its first saved day is 7 Nov (n = 3)
   const c = charts(h, 30)!;
   const first = c.timers[0].points.findIndex((v) => v !== null);
   assert.equal(c.timers[0].points[first], 13); // n = 3, 7 Nov
-  // 7 Nov looks back at 31 Oct..6 Nov: saved days 1, 3, 5 Nov = 10, 11, 12 → 11, three days before the view starts
-  assert.equal(c.timers[0].previous[first], 11);
-  assert.equal(c.timers[0].previous.length, 30);
+  // 7 Nov counts 1..7 Nov: saved days 1, 3, 5, 7 Nov = 10, 11, 12, 13 → 11.5, three of them before the view starts
+  assert.equal(c.timers[0].last7[first], 11.5);
+  assert.equal(c.timers[0].last7.length, 30);
   // on a date with no saved day nothing is drawn
-  assert.equal(c.timers[0].previous[first - 1], null);
+  assert.equal(c.timers[0].last7[first - 1], null);
   // the total reads the same days here
-  assert.equal(c.total.previous[first], 11);
+  assert.equal(c.total.last7[first], 11.5);
 });
 
-test('previous week: a timer added mid-history counts only the days it existed, a removed timer stops drawing', () => {
+test('last 7 day median: a timer added mid-history counts only the days it existed, a removed timer stops drawing', () => {
   // timer 1 since the 1st; timer 2 added on the 4th; timer 3 removed after the 5th
   const days = [1, 2, 3, 4, 5, 6, 7].map((d) => ({
     date: `2026-11-0${d}`, tz_label: 'Pune (IST)',
@@ -376,32 +396,130 @@ test('previous week: a timer added mid-history counts only the days it existed, 
     { id: 2, name: 'B', number: 2, removed_on: null },
     { id: 3, name: 'C', number: null, removed_on: '2026-11-06' },
   ];
-  const c = charts({ now_ms: NOW, name: 'Day', slug: 'day', timers, days }, 'all')!;
-  assert.deepEqual(c.timers[0].previous, [null, 10, 15, 20, 25, 30, 35]);
-  // B: drawn as 0 on the 1st..3rd, but those days do not count and have no line; the 4th has no day before it; the 5th looks at the 4th (5), the 6th at 5 and 10, the 7th at 5, 10, 15
+  const c = charts({ now_ms: NOW, name: 'Day', slug: 'day', kind: 'daily_log', timers, days, adjustments: [] }, 'all')!;
+  // A: 10, 20, ..., 70; its first day is its own value
+  assert.deepEqual(c.timers[0].last7, [10, 15, 20, 25, 30, 35, 40]);
+  // B: drawn as 0 on the 1st..3rd, but those days do not count and have no line; the 4th, its
+  // first day, is its own 5; the 5th counts 5, 10; the 6th 5, 10, 15; the 7th 5, 10, 15, 20
   assert.deepEqual(c.timers[1].points, [0, 0, 0, 5, 10, 15, 20]);
-  assert.deepEqual(c.timers[1].previous, [null, null, null, null, 5, 7.5, 10]);
+  assert.deepEqual(c.timers[1].last7, [null, null, null, 5, 7.5, 10, 12.5]);
   // C: 30 on the 1st..5th, nothing after
-  assert.deepEqual(c.timers[2].previous, [null, 30, 30, 30, 30, null, null]);
+  assert.deepEqual(c.timers[2].last7, [30, 30, 30, 30, 30, null, null]);
   // Total: the sums 40, 50, 60, 75, 90, 75, 90 (the removed timer's days count while saved)
   assert.deepEqual(c.total.points, [40, 50, 60, 75, 90, 75, 90]);
-  // 3rd: 40, 50 → 45; 5th: 40, 50, 60, 75 → (50 + 60) / 2; 7th: 40, 50, 60, 75, 90, 75 → (60 + 75) / 2
-  assert.deepEqual(c.total.previous, [null, 40, 45, 50, 55, 60, 67.5]);
+  // 2nd: 40, 50 → 45; 4th: 40, 50, 60, 75 → 55; 6th: 40, 50, 60, 75, 75, 90 → 67.5; 7th: all seven → 75
+  assert.deepEqual(c.total.last7, [40, 45, 50, 55, 60, 67.5, 75]);
 });
 
-test('previous week: the demo sample days feed the same function by day index', () => {
-  const sample = SAMPLE_DAYS[0];
-  const values = new Map(sample.flatMap((v, i) => (v === null ? [] : [[i, v] as [number, number]])));
-  const out = previousWeekMedian(values, sample.map((_, i) => i));
-  out.forEach((v, i) => {
-    if (sample[i] === null || i === 0) return;
-    const window = sample.slice(Math.max(0, i - 7), i).filter((x): x is number => x !== null);
-    assert.equal(v, median(window));
+test('last 7 day median: every date, timer, Total, tracker kind and range keeps the d - 6 to d window', () => {
+  // 100 dates from 1 Aug 2026 with every 9th left unsaved. "Steady" runs throughout; "Late" is
+  // added on the 20th date; "Gone" is removed after the 60th. Made-up minutes.
+  const day0 = dayNumber('2026-08-01');
+  const savedOn = (n: number) => n % 9 !== 4;
+  const minutes: Record<string, (n: number) => number | undefined> = {
+    '1': (n) => (n * 37) % 91,
+    '2': (n) => (n >= 19 ? (n * 53) % 67 : undefined),
+    '3': (n) => (n <= 59 ? (n * 29) % 43 : undefined),
+  };
+  const days: HistoryResponse['days'] = [];
+  for (let n = 0; n < 100; n++) {
+    if (!savedOn(n)) continue;
+    const values: Record<string, number> = {};
+    for (const [id, of] of Object.entries(minutes)) if (of(n) !== undefined) values[id] = of(n)! * M;
+    days.push({ date: dateOf(day0 + n), tz_label: 'Pune (IST)', values });
+  }
+  const timers = [
+    { id: 1, name: 'Steady', number: 1, removed_on: null },
+    { id: 2, name: 'Late', number: 2, removed_on: null },
+    { id: 3, name: 'Gone', number: null, removed_on: dateOf(day0 + 60) },
+  ];
+  // the rule, worked out here without the app's function: a graph's counted minutes by date index
+  const countedBy: Record<string, (n: number) => number | undefined> = {
+    ...Object.fromEntries(Object.entries(minutes).map(([id, of]) => [id, (n: number) => (n >= 0 && savedOn(n) ? of(n) : undefined)])),
+    total: (n) => (n >= 0 && n < 100 && savedOn(n) ? Object.values(minutes).reduce((sum, of) => sum + (of(n) ?? 0), 0) : undefined),
+  };
+  const middle = (nums: number[]) => {
+    const s = [...nums].sort((a, b) => a - b);
+    return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+  };
+  const windowOf = (key: string, n: number, backs: number[]) => backs.flatMap((back) => countedBy[key](n - back) ?? []);
+  const last = 99; // 99 % 9 = 0, a saved date
+  let points = 0;
+  let moved = 0;
+  for (const kind of ['daily_log', 'running_total'] as const) {
+    for (const range of [30, 90, 'all'] as const) {
+      const c = charts({ now_ms: NOW, name: 'T', slug: 't', kind, timers, days, adjustments: [] }, range)!;
+      const start = range === 'all' ? 0 : last - range + 1;
+      const graphs = [c.total, ...c.timers];
+      assert.deepEqual(graphs.map((g) => g.key), ['total', '1', '2', '3']);
+      for (const g of graphs) {
+        assert.equal(g.last7.length, last - start + 1);
+        g.last7.forEach((got, i) => {
+          const n = start + i;
+          const where = `${kind} ${String(range)} ${g.title} date ${n}`;
+          if (countedBy[g.key](n) === undefined) return assert.equal(got, null, where);
+          assert.equal(got, middle(windowOf(g.key, n, [0, 1, 2, 3, 4, 5, 6])), where);
+          points++;
+          const before = windowOf(g.key, n, [1, 2, 3, 4, 5, 6, 7]);
+          if (!before.length || middle(before) !== got) moved++;
+        });
+      }
+      const at = (n: number) => n - start;
+      // first days: each graph's first counted date has a point, its own value
+      if (range === 'all') {
+        assert.equal(c.total.last7[at(0)], 0 + 0); // Steady 0, Gone 0
+        assert.equal(c.timers[0].last7[at(0)], 0);
+      }
+      if (start <= 19) {
+        assert.equal(c.timers[1].last7[at(18)], null); // drawn as 0, not counted
+        assert.equal(c.timers[1].points[at(18)], 0);
+        assert.equal(c.timers[1].last7[at(19)], (19 * 53) % 67); // Late's first day
+      }
+      // removal: Gone's last saved day counts its own week; nothing after it
+      if (start <= 59) {
+        assert.equal(c.timers[2].last7[at(59)], middle([53, 54, 55, 56, 57, 59].map((n) => (n * 29) % 43))); // 58 is unsaved
+        assert.equal(c.timers[2].last7[at(60)], null);
+        assert.equal(c.timers[2].last7[at(last)], null);
+      }
+      // the last date of every view, by hand: Steady on 93..99 with 94 unsaved
+      assert.equal(c.timers[0].last7[at(last)], middle([93, 95, 96, 97, 98, 99].map((n) => (n * 37) % 91)));
+    }
+  }
+  assert.equal(points > 1000, true, `${points} points compared`);
+  assert.equal(moved > points / 2, true, `${moved} of ${points} points differ from the window that left the day out`);
+});
+
+test('last 7 day median: a removed timer with no saved day in view has no line, and its card says why', () => {
+  // "Old" was saved on 1 Sep only and then removed; "Kept" is saved again on 1..3 Dec
+  const days = [
+    { date: '2026-09-01', tz_label: 'Pune (IST)', values: { '1': 20 * M, '2': 45 * M } },
+    ...['2026-12-01', '2026-12-02', '2026-12-03'].map((date) => ({ date, tz_label: 'Pune (IST)', values: { '1': 30 * M } })),
+  ];
+  const timers = [{ id: 1, name: 'Kept', number: 1, removed_on: null }, { id: 2, name: 'Old', number: null, removed_on: '2026-09-02' }];
+  const h: HistoryResponse = { now_ms: NOW, name: 'Day', slug: 'day', kind: 'daily_log', timers, days, adjustments: [] };
+  const month = charts(h, 30)!;
+  assert.equal(month.timers[1].last7.every((v) => v === null), true);
+  assert.equal(last7Note(month.timers[1].last7), 'Last 7 day median: nothing to draw, no saved day in view');
+  assert.equal(last7Note(month.timers[0].last7), 'Last 7 day median');
+  // on All its one saved day is in view and has its point
+  const all = charts(h, 'all')!;
+  assert.equal(all.timers[1].last7[0], 45);
+  assert.equal(last7Note(all.timers[1].last7), 'Last 7 day median');
+  assert.equal(last7Note(all.total.last7), 'Last 7 day median');
+});
+
+test('last 7 day median: the demo sample days feed the same function by day index', () => {
+  assert.equal(SAMPLE_LAST7.length, SAMPLE_DAYS.length);
+  SAMPLE_DAYS.forEach((sample, t) => {
+    sample.forEach((own, i) => {
+      if (own === null) return assert.equal(SAMPLE_LAST7[t][i], null);
+      const window = sample.slice(Math.max(0, i - 6), i + 1).filter((x): x is number => x !== null);
+      assert.equal(SAMPLE_LAST7[t][i], median(window));
+    });
   });
-  assert.equal(out[0], null);
 });
 
-test('previous week: the scale grows to hold a line that stands above every point shown', () => {
+test('last 7 day median: the scale grows to hold a line that stands above every point shown', () => {
   // a 30 day view whose days run 20 to 50 minutes fits in 1 hour
   assert.equal(hoursToFit([20, null, 50, 35]), 1);
   assert.equal(hoursToFit([60]), 1);
@@ -411,14 +529,14 @@ test('previous week: the scale grows to hold a line that stands above every poin
   assert.equal(hoursToFit([20, null, 50, 35, 150, null, 95, 40]), 3);
 });
 
-test('previous week: the readout line gives the value as a day is written, and nothing where the line has no point', () => {
-  assert.equal(previousTip(38), 'Previous 7-day median · 38 m');
-  assert.equal(previousTip(0), 'Previous 7-day median · 0 m');
+test('last 7 day median: the readout line gives the value as a day is written, and nothing where the line has no point', () => {
+  assert.equal(last7Tip(38), 'Last 7 day median · 38 m');
+  assert.equal(last7Tip(0), 'Last 7 day median · 0 m');
   // a half minute rounds as a day's own value does
-  assert.equal(previousTip(180.5), 'Previous 7-day median · 3 h 01 m');
-  assert.equal(previousTip(null), null);
+  assert.equal(last7Tip(180.5), 'Last 7 day median · 3 h 01 m');
+  assert.equal(last7Tip(null), null);
   // a day past the end of the line
-  assert.equal(previousTip(undefined), null);
+  assert.equal(last7Tip(undefined), null);
 });
 
 test('the global toggle: all on turns all off, anything else turns all on', () => {
@@ -703,27 +821,28 @@ test('adjust: a Running total offers its totals and no day, whatever it saved be
   });
 });
 
-test('adjust: Charts and the previous 7-day median draw a saved day as adjusted', () => {
+test('adjust: Charts and the last 7 day median draw a saved day as adjusted', () => {
   // eight saved days in a row, 60 minutes each; then the fifth has an hour taken off and fifteen minutes put on another timer
   const days: HistoryResponse['days'] = [];
   for (let n = 0; n < 8; n++) days.push({ date: dateOf(dayNumber('2026-11-01') + n), tz_label: 'Pune (IST)', values: { '1': 60 * M, '2': 0 } });
   const timers = [{ id: 1, name: 'Bath', number: 1, removed_on: null }, { id: 2, name: 'Timepass', number: 2, removed_on: null }];
   const before = charts({ now_ms: NOW, name: 'Day', slug: 'day', timers, days, adjustments: [] }, 'all')!;
   assert.deepEqual(before.timers[0].points, [60, 60, 60, 60, 60, 60, 60, 60]);
-  assert.equal(before.timers[0].previous[7], 60);
+  assert.equal(before.timers[0].last7[7], 60);
   const adjusted = days.map((d, n) => (n === 4 ? { ...d, values: { '1': 0, '2': 15 * M } } : d));
   const after = charts({ now_ms: NOW, name: 'Day', slug: 'day', timers, days: adjusted, adjustments: [] }, 'all')!;
   assert.deepEqual(after.timers[0].points, [60, 60, 60, 60, 0, 60, 60, 60]);
   assert.equal(after.timers[0].tips[4], 'Thu 5 Nov · 0 m');
   assert.deepEqual(after.timers[1].points, [0, 0, 0, 0, 15, 0, 0, 0]);
   assert.deepEqual(after.total.points, [60, 60, 60, 60, 15, 60, 60, 60]);
-  // the day after looks back at five days, one of them adjusted: 60, 60, 60, 60, 0 → still 60
-  assert.equal(after.timers[0].previous[5], 60);
-  assert.equal(after.total.previous[5], 60);
-  // with four of the seven days before it adjusted to zero, the median falls
+  // the adjusted day counts itself with the four before it: 60, 60, 60, 60, 0 → still 60
+  assert.equal(after.timers[0].last7[4], 60);
+  // on the Total that day is 15 among four 60s
+  assert.equal(after.total.last7[4], 60);
+  // with four of a day's seven adjusted to zero, the median falls
   const more = days.map((d, n) => (n >= 1 && n <= 4 ? { ...d, values: { '1': 0, '2': 0 } } : d));
   const fell = charts({ now_ms: NOW, name: 'Day', slug: 'day', timers, days: more, adjustments: [] }, 'all')!;
-  assert.equal(fell.timers[0].previous[7], 0); // days 1..7 before day 8: 60, 0, 0, 0, 0, 60, 60 → 0
+  assert.equal(fell.timers[0].last7[7], 0); // day 8 counts days 2..8: 0, 0, 0, 0, 60, 60, 60 → 0
   assert.equal(fell.timers[0].median, 30); // of all eight: four 0s and four 60s
 });
 

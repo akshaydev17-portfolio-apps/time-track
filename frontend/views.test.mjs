@@ -101,7 +101,7 @@ async function newPage() {
   return page;
 }
 
-/** The view at both widths in both themes: no sideways scroll, and a screenshot if asked. */
+/** The view at both widths in both themes: no sideways scroll, no median switch cut off, and a screenshot if asked. */
 async function look(page, view) {
   for (const v of VARIANTS) {
     await page.setViewportSize({ width: v.width, height: v.height });
@@ -114,6 +114,12 @@ async function look(page, view) {
       assert.equal(theme, `classic-${scheme}`, `${view}: site-shell's theme follows the system`);
       const { sw, w } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
       assert.ok(sw <= w, `${view} ${v.name} ${scheme}: page is ${sw}px wide in a ${w}px window`);
+      // the last 7 day median switches: each label whole, inside its button and inside the window
+      const cut = await page.evaluate(() => [...document.querySelectorAll('.ptog')].filter((el) => {
+        const box = el.getBoundingClientRect();
+        return el.scrollWidth > el.clientWidth || box.left < 0 || box.right > window.innerWidth;
+      }).length);
+      assert.equal(cut, 0, `${view} ${v.name} ${scheme}: ${cut} median switch label(s) cut off or outside the window`);
       if (shots) await page.screenshot({ path: join(shots, `${view}-${v.name}-${scheme}.png`), fullPage: true });
     }
   }
@@ -155,19 +161,19 @@ test('every view and transition on the board', async () => {
   await page.getByLabel('Name for timer 1', { exact: true }).fill('Deep work');
   assert.equal(await page.locator('.tc-name').first().textContent(), 'Deep work');
   assert.equal(await page.locator('.gt').first().textContent(), 'Deep work');
-  // the previous 7-day median line: a switch on every sample graph and one for all, off at first
+  // the last 7 day median line: a switch on every sample graph and one for all, off at first
   assert.equal(await page.locator('.ptog').count(), 11);
   assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), 0);
   assert.equal(await page.locator('.pline').count(), 0);
   await page.locator('.grow .ptog').nth(2).click();
   assert.equal(await page.locator('.grow').nth(2).locator('.pline').count() > 0, true, 'its own switch draws the line on that graph');
   assert.equal(await page.locator('.grow:has(.pline)').count(), 1, 'and on no other');
-  assert.equal(await content(page.locator('.pnote')), 'Median of the previous 7 days');
-  await btn(page, 'Previous 7-day median on every chart').click();
+  assert.equal(await content(page.locator('.pnote')), 'Last 7 day median');
+  await btn(page, 'Last 7 day median on every chart').click();
   assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), 11);
   assert.equal(await page.locator('.grow:has(.pline)').count(), 10);
   await look(page, 'v1-public');
-  await btn(page, 'Previous 7-day median on every chart').click();
+  await btn(page, 'Last 7 day median on every chart').click();
   assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), 0, 'all on, so the switch for all turns every one off');
   assert.equal(await page.locator('.pline, .pdot, .pnote').count(), 0);
   await page.getByRole('button', { name: 'Clear Deep work' }).click();
@@ -401,17 +407,24 @@ test('every view and transition on the board', async () => {
   await page.locator('.grow.total .plot').hover();
   assert.match(await page.locator('.grow.total .gtip').textContent(), /^\w{3} \d{1,2} \w{3} · (\d+ h \d{2} m|\d+ m)$/);
   await text(page, 'a day, over 1 saved day in the last 30 days');
-  // the previous 7-day median: every switch off at first; the one for all sets every chart's
-  const every = btn(page, 'Previous 7-day median on every chart');
+  // the last 7 day median: every switch off at first; the one for all sets every chart's
+  const every = btn(page, 'Last 7 day median on every chart');
   const pressed = () => page.locator('.ptog[aria-pressed="true"]').count();
   assert.equal(await page.locator('.grow .ptog').count(), 9);
   assert.equal(await pressed(), 0);
   await every.click();
   assert.equal(await pressed(), 10);
-  // the one saved day has no day before it: nothing to draw, and each label says so
-  assert.equal(await page.locator('.pline, .pdot').count(), 0);
+  // the one saved day counts itself: a circle on every chart, at the day's own value, and no line to join
+  assert.equal(await page.locator('.pline').count(), 0);
+  assert.equal(await page.locator('.pdot').count(), 9);
   assert.equal(await page.locator('.pnote').count(), 9);
-  assert.match(await content(page.locator('.pnote').first()), /^Median of the previous 7 days: nothing to draw yet/);
+  assert.deepEqual([...new Set((await page.locator('.pnote').allTextContents()).map((t) => t.trim()))], ['Last 7 day median']);
+  await page.locator('.grow.total .plot').hover();
+  assert.equal(
+    await page.locator('.grow.total .gtip-last7').textContent(),
+    `Last 7 day median · ${(await page.locator('.grow.total .gtip').evaluate((el) => el.firstChild.textContent)).split(' · ')[1]}`,
+    'on a first saved day the median is the day itself',
+  );
   await page.locator('.grow .ptog').nth(1).click();
   assert.equal(await every.getAttribute('aria-pressed'), 'false', 'one chart off: the switch for all reads off');
   assert.equal(await pressed(), 8);
@@ -457,26 +470,32 @@ test('every view and transition on the board', async () => {
   assert.equal(await page.locator('.tag.removed').count(), 1);
   await text(page, 'a day, over 2 saved days in the last 30 days');
   assert.equal(await page.locator('.grow.total .gdot').count(), 2);
-  // the second saved day follows the first, so its previous 7-day median is the first day's value
+  // both saved days have a point: the first its own value, the second the median of the two
   await page.locator('.grow.total .ptog').click();
-  assert.equal(await page.locator('.grow.total .pdot').count(), 1);
-  assert.equal(await content(page.locator('.grow.total .pnote')), 'Median of the previous 7 days');
+  assert.equal(await page.locator('.grow.total .pdot').count(), 2);
+  assert.equal(await content(page.locator('.grow.total .pnote')), 'Last 7 day median');
   assert.equal(await page.locator('.grow:not(.total) .pdot, .grow:not(.total) .pnote').count(), 0, 'the other charts stay off');
-  // its circle fills on the hovered day and the readout gains its value under the day's own;
-  // the first saved day has no day before it, so the readout there is the day's own alone
+  // its circle fills on the hovered day and the readout gains its value under the day's own,
+  // on the first saved day as well
   const totalPlot = page.locator('.grow.total .plot');
   const plotBox = await totalPlot.boundingBox();
   await totalPlot.hover({ position: { x: plotBox.width - 4, y: 20 } });
   assert.equal(await page.locator('.grow.total .pdot.on').count(), 1);
-  assert.match(await page.locator('.grow.total .gtip-prev').textContent(), /^Previous 7-day median · (\d+ h \d{2} m|\d+ m)$/);
+  assert.match(await page.locator('.grow.total .gtip-last7').textContent(), /^Last 7 day median · (\d+ h \d{2} m|\d+ m)$/);
   await totalPlot.hover({ position: { x: 4, y: 20 } });
-  assert.equal(await page.locator('.grow.total .pdot.on, .grow.total .gtip-prev').count(), 0);
+  assert.equal(await page.locator('.grow.total .pdot.on').count(), 1);
+  assert.match(await page.locator('.grow.total .gtip').textContent(), /^\w{3} \d{1,2} \w{3} · (\d+ h \d{2} m|\d+ m)Last 7 day median · (\d+ h \d{2} m|\d+ m)$/);
+  // with the switch off the readout is the day's own alone
+  await page.locator('.grow.total .ptog').click();
+  await totalPlot.hover({ position: { x: 4, y: 20 } });
+  assert.equal(await page.locator('.grow.total .pdot, .grow.total .gtip-last7').count(), 0);
   assert.match(await page.locator('.grow.total .gtip').textContent(), /^\w{3} \d{1,2} \w{3} · (\d+ h \d{2} m|\d+ m)$/);
+  await page.locator('.grow.total .ptog').click();
   // range is kept by the page, and so are the switches when it changes
   await btn(page, '90 days').click();
   assert.equal(await page.locator('.grow.total .ptog').getAttribute('aria-pressed'), 'true');
   await btn(page, '30 days').click();
-  await btn(page, 'Previous 7-day median on every chart').click();
+  await btn(page, 'Last 7 day median on every chart').click();
   assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), await page.locator('.ptog').count());
   await look(page, 'v11-charts');
 
@@ -733,7 +752,7 @@ test('a tracker\'s kind: chosen in the form, shown on the list, the tracker page
   assert.equal(await page.locator('.grow').count(), 3, 'and they are all inside that section');
   assert.equal(await page.locator('.grow.total .gdot').count(), 3, 'its three saved days');
   await text(page, 'a day, over 3 saved days in the last 30 days');
-  await btn(page, 'Previous 7-day median on every chart').click();
+  await btn(page, 'Last 7 day median on every chart').click();
   assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), 4);
   await btn(page, 'All').click();
   await text(page, 'in all saved days');
@@ -901,8 +920,9 @@ test('adjust time: the signed-in owner adds time to one timer or takes time off 
     return (await content(graph(title).locator('.gtip'))).trim();
   };
   await graph('Bath').locator('.ptog').click();
-  assert.equal(await readout('Bath', 4), 'Sat 5 Dec · 50 mPrevious 7-day median · 25 m');
-  assert.equal(await readout('Bath', 7), 'Tue 8 Dec · 1 h 20 mPrevious 7-day median · 40 m');
+  // 5 Dec counts 1 to 5 Dec: 10, 20, 30, 40, 50 → 30; 8 Dec counts 2 to 8 Dec: 20, 30, 40, 50, 60, 70, 80 → 50
+  assert.equal(await readout('Bath', 4), 'Sat 5 Dec · 50 mLast 7 day median · 30 m');
+  assert.equal(await readout('Bath', 7), 'Tue 8 Dec · 1 h 20 mLast 7 day median · 50 m');
   assert.equal(await readout('Timepass', 4), 'Sat 5 Dec · 30 m');
   assert.equal(await readout('Total', 4), 'Sat 5 Dec · 1 h 20 m');
 
@@ -947,13 +967,14 @@ test('adjust time: the signed-in owner adds time to one timer or takes time off 
   await page.waitForFunction(() => document.querySelectorAll('.adj-l li').length === 2);
   await look(page, 'v14-adjust-saved-day');
 
-  // Charts and the previous 7-day median draw that day as adjusted
+  // Charts and the last 7 day median draw that day as adjusted
   await page.goto(`${app}/time-track/corrections/charts`);
   await text(page, 'Corrections · charts');
   await graph('Bath').locator('.ptog').click();
-  assert.equal(await readout('Bath', 4), 'Sat 5 Dec · 20 mPrevious 7-day median · 25 m');
-  // 8 Dec looks back at 1 to 7 Dec: 10, 20, 30, 40, 20, 60, 70 → 30, where it was 40
-  assert.equal(await readout('Bath', 7), 'Tue 8 Dec · 1 h 20 mPrevious 7-day median · 30 m');
+  // 5 Dec counts itself as adjusted: 10, 20, 30, 40, 20 → 20, where it was 30
+  assert.equal(await readout('Bath', 4), 'Sat 5 Dec · 20 mLast 7 day median · 20 m');
+  // 8 Dec counts 2 to 8 Dec: 20, 30, 40, 20, 60, 70, 80 → 40, where it was 50
+  assert.equal(await readout('Bath', 7), 'Tue 8 Dec · 1 h 20 mLast 7 day median · 40 m');
   assert.equal(await readout('Timepass', 4), 'Sat 5 Dec · 45 m');
   assert.equal(await readout('Total', 4), 'Sat 5 Dec · 1 h 05 m');
   await look(page, 'v14-charts-after-adjust');

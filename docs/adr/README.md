@@ -11,10 +11,11 @@ mark it superseded and link the record that replaces it.
 
 | Feature | Record | Status | Date |
 | --- | --- | --- | --- |
-| Charts: previous 7-day median line and its toggles | [001 Previous-week median line](001-previous-week-median-line/001-previous-week-median-line.md) | Accepted | 2026-12-14 |
-| Charts: markers and a hover readout for the previous 7-day median line | [001.1 Median line markers and readout](001-previous-week-median-line/001.1-median-line-markers-and-readout.md) | Accepted | 2026-12-21 |
+| Charts: previous 7-day median line and its toggles | [001 Previous-week median line](001-previous-week-median-line/001-previous-week-median-line.md) | Accepted; superseded in part by 004 | 2026-12-14 |
+| Charts: markers and a hover readout for the previous 7-day median line | [001.1 Median line markers and readout](001-previous-week-median-line/001.1-median-line-markers-and-readout.md) | Accepted; superseded in part by 004 | 2026-12-21 |
 | Trackers: a kind, Daily log or Running total, chosen at creation | [002 Tracker kind](002-tracker-kind/002-tracker-kind.md) | Accepted | 2026-12-22 |
 | Timers: the signed-in owner adds time to one timer or takes time off it, with undo | [003 Adjust a timer's time](003-adjust-timer-time/003-adjust-timer-time.md) | Accepted | 2026-12-22 |
+| Charts: the median line counts the day itself (the last 7 day median, *d* − 6 to *d*) | [004 Last 7 day median window](004-last-7-day-median-window/004-last-7-day-median-window.md) | Accepted | 2026-12-23 |
 
 ## By milestone
 
@@ -22,4 +23,4 @@ The repository has no milestones yet. Records made outside a milestone are liste
 
 | Milestone | Records |
 | --- | --- |
-| none | [001](001-previous-week-median-line/001-previous-week-median-line.md), [001.1](001-previous-week-median-line/001.1-median-line-markers-and-readout.md), [002](002-tracker-kind/002-tracker-kind.md), [003](003-adjust-timer-time/003-adjust-timer-time.md) |
+| none | [001](001-previous-week-median-line/001-previous-week-median-line.md), [001.1](001-previous-week-median-line/001.1-median-line-markers-and-readout.md), [002](002-tracker-kind/002-tracker-kind.md), [003](003-adjust-timer-time/003-adjust-timer-time.md), [004](004-last-7-day-median-window/004-last-7-day-median-window.md) |

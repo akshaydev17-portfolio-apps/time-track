@@ -10,8 +10,7 @@
  * removed timer draws nothing after its last saved day. The Total graph is the sum of every
  * saved value of each day, with its median over the saved days.
  *
- * Each graph also carries the line of the previous week's median (`previous`): see
- * `previousWeekMedian`.
+ * Each graph also carries the line of the last 7 day median (`last7`): see `last7DayMedian`.
  */
 import { dateLabel, dateOf, dayNumber, dur, median } from './format.ts';
 import type { HistoryResponse, HistoryTimer } from './types.ts';
@@ -30,8 +29,8 @@ export type Graph = {
   median: number | null;
   /** The saved days the median counts. */
   saved: number;
-  /** The median of the 7 days before each axis date (`previousWeekMedian`); null where nothing is drawn. */
-  previous: (number | null)[];
+  /** The median of the 7 days ending on each axis date (`last7DayMedian`); null where nothing is drawn. */
+  last7: (number | null)[];
 };
 
 export type Charts = { from: string; to: string; total: Graph; timers: Graph[] };
@@ -65,7 +64,7 @@ export function charts(history: HistoryResponse, range: Range): Charts | null {
     tips: axis.map((day, i) => tip(day, totalPoints[i] === null ? 'not saved' : dur(totalPoints[i]!))),
     ...counted(totalPoints),
     // the window reaches back past the axis, so it reads every saved day, not just the visible ones
-    previous: previousWeekMedian(new Map([...byDay].map(([day, values]) => [day, sumOf(values)])), axis),
+    last7: last7DayMedian(new Map([...byDay].map(([day, values]) => [day, sumOf(values)])), axis),
   };
 
   const timers = history.timers.map((timer): Graph => {
@@ -102,7 +101,7 @@ export function charts(history: HistoryResponse, range: Range): Charts | null {
       points,
       tips,
       ...counted(mine),
-      previous: previousWeekMedian(existed, axis),
+      last7: last7DayMedian(existed, axis),
     };
   });
 
@@ -110,18 +109,18 @@ export function charts(history: HistoryResponse, range: Range): Charts | null {
 }
 
 /**
- * The line of the previous week's median: for each date in `axis` (day numbers), the median of
- * the counted values on the 7 days before it (d - 7 to d - 1; the date itself is left out).
+ * The line of the last 7 day median: for each date in `axis` (day numbers), the median of the
+ * counted values on the 7 days ending on it (d - 6 to d; the date itself is counted).
  * `values` holds a graph's counted days by day number, the whole history and not only the
  * visible axis, so the first dates of a 30 or 90 day view still read the days before the
- * range. A date that is not in `values` has no point and gets null, and so does a date whose
- * 7 days hold no counted day.
+ * range. A date that is not in `values` has no point and gets null; every date that is in it
+ * has a point, since its own value is counted.
  */
-export function previousWeekMedian(values: Map<number, number>, axis: number[]): (number | null)[] {
+export function last7DayMedian(values: Map<number, number>, axis: number[]): (number | null)[] {
   return axis.map((day) => {
     if (!values.has(day)) return null;
     const week: number[] = [];
-    for (let back = 1; back <= 7; back++) {
+    for (let back = 0; back < 7; back++) {
       const v = values.get(day - back);
       if (v !== undefined) week.push(v);
     }
@@ -130,12 +129,22 @@ export function previousWeekMedian(values: Map<number, number>, axis: number[]):
 }
 
 /**
- * What the readout says about the previous-week line on a hovered day, under the day's own
+ * What the readout says about the last 7 day median line on a hovered day, under the day's own
  * reading (which already carries the date): the same `dur` the day's value is written with.
  * Null where the line has no point, so the readout says nothing about it there.
  */
-export function previousTip(minutes: number | null | undefined): string | null {
-  return minutes == null ? null : `Previous 7-day median · ${dur(minutes)}`;
+export function last7Tip(minutes: number | null | undefined): string | null {
+  return minutes == null ? null : `Last 7 day median · ${dur(minutes)}`;
+}
+
+/**
+ * The line's label on the median card. Every counted day has a point, so the line is missing
+ * only from a graph with no counted day in view (a timer added since the last saved day, or a
+ * removed timer whose saved days all lie before a 30 or 90 day view): the label then says why
+ * nothing is drawn.
+ */
+export function last7Note(last7: (number | null)[]): string {
+  return last7.some((v) => v !== null) ? 'Last 7 day median' : 'Last 7 day median: nothing to draw, no saved day in view';
 }
 
 /** The hours a graph's scale reaches: the whole hour at or above the largest value drawn, 1 at least. */

@@ -13,7 +13,7 @@ import { GraphRow, KindBadge, RunningTotals } from '../../components/parts';
 import { useTracker } from '../../components/useTracker';
 
 const RANGES: [Range, string][] = [[30, '30 days'], [90, '90 days'], ['all', 'All']];
-const GRAPHS_NOTE = 'The total of every timer comes first, then one graph per timer, all on the same dates. Each circle is a saved day; hover or tap one to read it. The dashed line is the median. Each graph’s switch adds a solid line: the median of the 7 days before each saved day.';
+const GRAPHS_NOTE = 'The total of every timer comes first, then one graph per timer, all on the same dates. Each circle is a saved day; hover or tap one to read it. The dashed line is the median. Each graph’s switch adds a solid line: the last 7 day median, counting each saved day and the 6 days before it.';
 
 /**
  * The Charts page (view 11): the Total graph first (every timer's time, day by day), then one
@@ -31,8 +31,8 @@ export default function ChartsPage() {
   const [history, setHistory] = useState<HistoryResponse | null>(null);
   const [problem, setProblem] = useState<'missing' | 'expired' | string | null>(null);
   const [range, setRange] = useState<Range>(30);
-  // the graphs whose previous-week line is on; every graph starts off, and a reload resets it
-  const [previousOn, setPreviousOn] = useState<ReadonlySet<string>>(new Set());
+  // the graphs whose last 7 day median line is on; every graph starts off, and a reload resets it
+  const [last7On, setLast7On] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     const s = slugOf(window.location.pathname);
@@ -58,7 +58,7 @@ export default function ChartsPage() {
   const data = history ? charts(history, range) : null;
   const graphs = data ? [data.total, ...data.timers] : [];
   const keys = graphs.map((g) => g.key);
-  const allOn = keys.length > 0 && keys.every((k) => previousOn.has(k));
+  const allOn = keys.length > 0 && keys.every((k) => last7On.has(k));
 
   const rangeControl = (
     <div className="rseg" role="group" aria-label="Range">
@@ -68,8 +68,8 @@ export default function ChartsPage() {
     </div>
   );
   const everyToggle = (
-    <button type="button" className="ptog" aria-pressed={allOn} onClick={() => setPreviousOn((on) => toggleAll(keys, on))}>
-      <span className="psw" aria-hidden="true" />Previous 7-day median on every chart
+    <button type="button" className="ptog" aria-pressed={allOn} onClick={() => setLast7On((on) => toggleAll(keys, on))}>
+      <span className="psw" aria-hidden="true" />Last 7 day median on every chart
     </button>
   );
   const dayGraphs = data && graphs.map((g) => (
@@ -83,9 +83,9 @@ export default function ChartsPage() {
       from={data.from}
       to={data.to}
       total={g.timer === null}
-      previous={g.previous}
-      showPrevious={previousOn.has(g.key)}
-      onTogglePrevious={() => setPreviousOn((on) => toggleOne(g.key, on))}
+      last7={g.last7}
+      showLast7={last7On.has(g.key)}
+      onToggleLast7={() => setLast7On((on) => toggleOne(g.key, on))}
       removed={g.timer?.removed_on != null}
       sub={g.timer?.removed_on ? `Removed ${dateLabel(g.timer.removed_on)}. Its saved days stay.` : undefined}
     />
