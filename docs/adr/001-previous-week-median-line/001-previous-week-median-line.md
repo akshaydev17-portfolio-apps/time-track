@@ -1,6 +1,6 @@
 # 001. Previous-week median line on every chart, behind per-chart and global toggles
 
-- **Status:** Accepted
+- **Status:** Accepted; superseded in part on 2026-12-23 by [004 Last 7 day median window](../004-last-7-day-median-window/004-last-7-day-median-window.md): the window (option 1 chosen, option 3 rejected) and the line's wording. The rest stands.
 - **Date:** 2026-12-14 (the owner confirmed the meaning of the line on 2026-12-12)
 - **Milestone:** none (the repository has no milestones)
 - **Tickets:** none (the repository has no issues)

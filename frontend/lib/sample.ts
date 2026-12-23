@@ -3,7 +3,7 @@
  * own seeded generator), one row of 30 days per demo timer, `null` for a day left out.
  */
 
-import { previousWeekMedian } from './charts.ts';
+import { last7DayMedian } from './charts.ts';
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -31,7 +31,7 @@ export const SAMPLE_DAYS: (number | null)[][] = (() => {
   return MEANS.map((m) => Array.from({ length: 30 }, () => (r() < 0.18 ? null : Math.round(m * (0.35 + r() * 1.3)))));
 })();
 
-/** Each sample timer's previous-week line, by day index. */
-export const SAMPLE_PREVIOUS: (number | null)[][] = SAMPLE_DAYS.map((days) =>
-  previousWeekMedian(new Map(days.flatMap((v, d) => (v === null ? [] : [[d, v] as [number, number]]))), days.map((_, d) => d)),
+/** Each sample timer's last 7 day median line, by day index. */
+export const SAMPLE_LAST7: (number | null)[][] = SAMPLE_DAYS.map((days) =>
+  last7DayMedian(new Map(days.flatMap((v, d) => (v === null ? [] : [[d, v] as [number, number]]))), days.map((_, d) => d)),
 );

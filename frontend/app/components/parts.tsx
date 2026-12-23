@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { hoursToFit, previousTip } from '../../lib/charts';
+import { hoursToFit, last7Note, last7Tip } from '../../lib/charts';
 import { displayPieces, dur, timeParts } from '../../lib/format';
 import { kindInfo } from '../../lib/kinds';
 import { elapsedAt, isRunning, MAX_TIMERS, runningTotals, type CardMode, type Pill as PillT } from '../../lib/views';
@@ -257,14 +257,14 @@ function runs(points: (number | null)[]): [number, number][][] {
 /**
  * One graph: a line through each day's minutes with a circle on every drawn day (`null` draws
  * nothing and breaks the line), the dashed median, and its median card beside it. Hover or a
- * tap shows a day's date and value. A switch on its row adds a solid line of the previous
- * week's median (`previous`, from lib/charts.ts) and its note on the median card; the page
+ * tap shows a day's date and value. A switch on its row adds a solid line of the last 7
+ * day median (`last7`, from lib/charts.ts) and its note on the median card; the page
  * holds whether it is on. That line has a circle on each of its days too, and on a hovered day
  * its circle fills as the day's own does and the readout gains a second line with its value.
  * With the switch off the graph is drawn exactly as it is without it.
  */
 export function GraphRow({
-  title, points, tips, median, medianNote, from, to, sub, removed, sample, total, previous, showPrevious, onTogglePrevious,
+  title, points, tips, median, medianNote, from, to, sub, removed, sample, total, last7, showLast7, onToggleLast7,
 }: {
   title: string;
   points: (number | null)[];
@@ -277,9 +277,9 @@ export function GraphRow({
   removed?: boolean;
   sample?: boolean;
   total?: boolean;
-  previous: (number | null)[];
-  showPrevious: boolean;
-  onTogglePrevious: () => void;
+  last7: (number | null)[];
+  showLast7: boolean;
+  onToggleLast7: () => void;
 }) {
   const plot = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
@@ -304,9 +304,9 @@ export function GraphRow({
   }, [at]);
 
   const n = points.length;
-  // the previous-week line reads days before the first date shown, so it can stand above
+  // the last 7 day median line reads days before the first date shown, so it can stand above
   // every point here: while it is on, the scale holds it too
-  const maxH = hoursToFit(showPrevious ? [...points, ...previous] : points);
+  const maxH = hoursToFit(showLast7 ? [...points, ...last7] : points);
   const top = maxH * 60;
   const mid = maxH / 2;
   const step = n > 1 ? (width - 2 * PAD_X) / (n - 1) : 0;
@@ -321,19 +321,19 @@ export function GraphRow({
   // the readout sits above the day's point (below it near the top), never past either edge
   const tipLeft = at === null ? 0 : Math.max(0, Math.min(100, (x(at) / width) * 100));
   const pointY = at === null || points[at] === null ? PLOT_H / 2 : y(points[at]!);
-  // the previous-week line's reading on that day, when the line is shown and has a point there.
+  // the last 7 day median line's reading on that day, when the line is shown and has a point there.
   // The readout is then two lines and never covers either circle: it sits above the higher one,
   // or below the lower one, or between the two, and where none has the room, above or below,
   // whichever overruns the plot less.
-  const prevAt = showPrevious && at !== null ? (previous[at] ?? null) : null;
-  const prevTip = previousTip(prevAt);
-  const prevY = prevAt === null ? pointY : y(prevAt);
-  const highY = Math.min(pointY, prevY);
-  const lowY = Math.max(pointY, prevY);
+  const last7At = showLast7 && at !== null ? (last7[at] ?? null) : null;
+  const last7Text = last7Tip(last7At);
+  const last7Y = last7At === null ? pointY : y(last7At);
+  const highY = Math.min(pointY, last7Y);
+  const lowY = Math.max(pointY, last7Y);
   const overTop = 50 - highY;
   const overBottom = lowY + r + 46 - PLOT_H;
   const between = overBottom > 0 && lowY - highY >= 2 * r + 58;
-  const above = prevAt === null ? pointY > 34 : overTop < 0 || (overBottom > 0 && !between && overTop <= overBottom);
+  const above = last7At === null ? pointY > 34 : overTop < 0 || (overBottom > 0 && !between && overTop <= overBottom);
   const belowY = between ? highY : lowY;
   const tipStyle = {
     left: `${tipLeft}%`,
@@ -348,8 +348,8 @@ export function GraphRow({
           <span className="gt">{title}</span>
           {removed && <span className="tag removed">Removed</span>}
           {sample && <span className="tag sample">Sample</span>}
-          <button type="button" className="ptog" aria-pressed={showPrevious} onClick={onTogglePrevious}>
-            <span className="psw" aria-hidden="true" />Previous 7-day median
+          <button type="button" className="ptog" aria-pressed={showLast7} onClick={onToggleLast7}>
+            <span className="psw" aria-hidden="true" />Last 7 day median
           </button>
           {sub && <span className="gsub">{sub}</span>}
         </div>
@@ -368,10 +368,10 @@ export function GraphRow({
               <line className="gl" x1="0" x2={width} y1={y(mid * 60)} y2={y(mid * 60)} />
               {median !== null && <line className="medl" x1="0" x2={width} y1={y(median)} y2={y(median)} />}
               {at !== null && <line className="gcur" x1={x(at)} x2={x(at)} y1="0" y2={PLOT_H} />}
-              {showPrevious && runs(previous).filter((run) => run.length > 1).map((run) => (
+              {showLast7 && runs(last7).filter((run) => run.length > 1).map((run) => (
                 <polyline key={run[0][0]} className="pline" points={run.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} />
               ))}
-              {showPrevious && previous.map((v, i) =>
+              {showLast7 && last7.map((v, i) =>
                 v === null ? null : (
                   <circle key={i} className={`pdot${i === at ? ' on' : ''}`} cx={x(i)} cy={y(v)} r={i === at ? r + 1.5 : r} />
                 ),
@@ -388,7 +388,7 @@ export function GraphRow({
             {at !== null && (
               <div className="gtip" role="status" style={tipStyle}>
                 {tips[at]}
-                {prevTip && <span className="gtip-prev">{prevTip}</span>}
+                {last7Text && <span className="gtip-last7">{last7Text}</span>}
               </div>
             )}
           </div>
@@ -399,10 +399,10 @@ export function GraphRow({
         <span className="k">{total ? 'Median total' : 'Median'}</span>
         <span className="v">{median !== null ? dur(median) : '–'}</span>
         <span className="s">{medianNote}</span>
-        {showPrevious && (
+        {showLast7 && (
           <span className="s pnote">
             <span className="pleg" aria-hidden="true" />
-            {previous.some((v) => v !== null) ? 'Median of the previous 7 days' : 'Median of the previous 7 days: nothing to draw yet, no day here has a saved day in the 7 days before it'}
+            {last7Note(last7)}
           </span>
         )}
       </div>

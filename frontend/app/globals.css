@@ -8,11 +8,11 @@
 /* Colours, elevation, radius and fonts are the shared site theme's tokens (themes.css), used
    directly; they must never be redefined in a plain :root rule here, which would override
    every theme. The site's own green is --ok and its red is --danger. Three of the app's own:
-   --on-solid, the text on a solid green or red button, --scrim, behind a dialog, and --prev7,
-   the previous-week median line (3:1 or more on the card and on the Total graph's tint; a new
+   --on-solid, the text on a solid green or red button, --scrim, behind a dialog, and --last7,
+   the last 7 day median line (3:1 or more on the card and on the Total graph's tint; a new
    theme needs its own entry here, or it takes the light one). */
-:root { --on-solid: #FFFFFF; --scrim: color-mix(in oklab, #0F1220 45%, transparent); --prev7: #A67C00; }
-[data-theme="classic-dark"] { --on-solid: #0F1220; --scrim: color-mix(in oklab, #05070D 62%, transparent); --prev7: #F2C94C; }
+:root { --on-solid: #FFFFFF; --scrim: color-mix(in oklab, #0F1220 45%, transparent); --last7: #A67C00; }
+[data-theme="classic-dark"] { --on-solid: #0F1220; --scrim: color-mix(in oklab, #05070D 62%, transparent); --last7: #F2C94C; }
 :root {
   --serif: var(--font-serif, var(--font-newsreader), "Newsreader", ui-serif, Georgia, serif);
   --mono: var(--font-mono, var(--font-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
@@ -290,17 +290,17 @@ a { color: inherit; }
 .gline.rm { stroke: var(--text-muted); }
 .gdot.rm { stroke: var(--text-muted); }
 .gdot.rm.on { fill: var(--text-muted); }
-/* the previous-week median: solid, so its shape as well as its colour tells it from the dashed median */
-.pline { fill: none; stroke: var(--prev7); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+/* the last 7 day median: solid, so its shape as well as its colour tells it from the dashed median */
+.pline { fill: none; stroke: var(--last7); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 /* its circles are the graph line's own, in the line's colour: hollow, filled on the hovered day */
-.pdot { fill: var(--card); stroke: var(--prev7); stroke-width: 1.5; }
-.pdot.on { fill: var(--prev7); }
+.pdot { fill: var(--card); stroke: var(--last7); stroke-width: 1.5; }
+.pdot.on { fill: var(--last7); }
 .gl { stroke: var(--line); stroke-width: 1; }
 .gcur { stroke: var(--line-strong); stroke-width: 1; }
 .medl { stroke: var(--text); stroke-width: 1.3; stroke-dasharray: 5 4; opacity: .7; }
 .gtip { position: absolute; z-index: 2; pointer-events: none; white-space: nowrap; font-family: var(--mono); font-size: .72rem; line-height: 1.3; padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--surface); box-shadow: var(--shadow-rest); }
-/* the previous-week line's reading, a second line under the day's own */
-.gtip-prev { display: block; }
+/* the last 7 day median line's reading, a second line under the day's own */
+.gtip-last7 { display: block; }
 /* The Total graph leads, on its own tint of the theme's accent so it reads as the main one. */
 .grow.total { margin-bottom: 22px; }
 .grow.total .card { background: color-mix(in oklab, var(--accent) 8%, var(--card)); border-color: color-mix(in oklab, var(--accent) 50%, var(--card-line)); }
@@ -309,7 +309,7 @@ a { color: inherit; }
 .grow.total .gdot { fill: color-mix(in oklab, var(--accent) 8%, var(--card)); }
 .grow.total .gdot.on { fill: var(--accent); }
 .grow.total .pdot { fill: color-mix(in oklab, var(--accent) 8%, var(--card)); }
-.grow.total .pdot.on { fill: var(--prev7); }
+.grow.total .pdot.on { fill: var(--last7); }
 .grow.total .mcard .v { color: var(--accent); }
 .mcard { padding: 12px 16px; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
 .mcard .k { font-family: var(--mono); font-size: .625rem; letter-spacing: .12em; text-transform: uppercase; color: var(--text-muted); }
@@ -338,7 +338,7 @@ a { color: inherit; }
 .gsec.before .ps .right { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .gsec.before .ps .right .ptog { margin-left: 0; }
 @media (max-width: 640px) { .gsec.before .ps .right { margin-left: 0; width: 100%; } }
-/* The previous-week toggles, one per chart and a global one: a switch in a button the size of
+/* The last 7 day median toggles, one per chart and a global one: a switch in a button the size of
    the range control's. The side the thumb sits on says on or off; the line's colour on the
    track only repeats it. */
 .ptog { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-family: var(--mono); font-size: .75rem; line-height: 1.15; padding: .35rem .8rem; min-height: 36px; border: 1px solid var(--card-line); border-radius: 6px; background: transparent; color: var(--text-body); white-space: nowrap; transition: border-color .2s var(--ease), color .2s var(--ease); }
@@ -347,12 +347,12 @@ a { color: inherit; }
 .psw { position: relative; flex: none; width: 28px; height: 16px; border-radius: 8px; background: var(--card-line); transition: background .2s var(--ease); }
 .psw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--card); transition: transform .2s var(--ease); }
 .ptog:hover .psw { background: var(--card-line-hover); }
-.ptog[aria-pressed="true"] .psw { background: var(--prev7); }
+.ptog[aria-pressed="true"] .psw { background: var(--last7); }
 .ptog[aria-pressed="true"] .psw::after { transform: translateX(12px); }
 .thead .right .ptog { margin-left: 0; }
 /* the line's label on the median card, with a swatch of the line */
 .pnote { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; }
-.pleg { flex: none; width: 18px; height: 0; border-top: 3px solid var(--prev7); border-radius: 2px; margin-top: calc(.675em - 1.5px); }
+.pleg { flex: none; width: 18px; height: 0; border-top: 3px solid var(--last7); border-radius: 2px; margin-top: calc(.675em - 1.5px); }
 .rseg { display: inline-flex; border: 1px solid var(--card-line); border-radius: 6px; overflow: hidden; background: var(--card); }
 .rseg button { font-family: var(--mono); font-size: .75rem; padding: .35rem .8rem; border: 0; background: transparent; color: var(--text-muted); min-height: 36px; }
 .rseg button + button { border-left: 1px solid var(--line); }
