@@ -139,8 +139,9 @@ export function last7Tip(minutes: number | null | undefined): string | null {
 
 /**
  * The line's label on the median card. Every counted day has a point, so the line is missing
- * only from a graph with no counted day in view (a removed timer whose saved days all lie
- * before a 30 or 90 day view): the label then says why nothing is drawn.
+ * only from a graph with no counted day in view (a timer added since the last saved day, or a
+ * removed timer whose saved days all lie before a 30 or 90 day view): the label then says why
+ * nothing is drawn.
  */
 export function last7Note(last7: (number | null)[]): string {
   return last7.some((v) => v !== null) ? 'Last 7 day median' : 'Last 7 day median: nothing to draw, no saved day in view';

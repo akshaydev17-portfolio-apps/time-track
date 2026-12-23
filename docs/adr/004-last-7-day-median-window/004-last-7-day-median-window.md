@@ -78,9 +78,10 @@ line counts each saved day and the 6 days before it.
 **A graph with nothing to draw.** Under 001 a date had no point when none of the 7 days before
 it was counted, so a tracker with one saved day had no line at all, and the card said so.
 Every counted date now has a point. The only graph left without one is a graph with no counted
-day in view: a removed timer whose saved days all lie before a 30 or 90 day view. Its card
-already says "No saved days in the last 30 days"; the line's label there now reads "Last 7 day
-median: nothing to draw, no saved day in view" (`last7Note`). The old text, "no day here has a
+day in view: a timer added since the last saved day, or a removed timer whose saved days all
+lie before a 30 or 90 day view. Its card already says "No saved days in" the range shown; the
+line's label there now reads "Last 7 day median: nothing to draw, no saved day in view"
+(`last7Note`). The old text, "no day here has a
 saved day in the 7 days before it", is gone: it described a case that can no longer happen.
 
 ## What changes for points already drawn
