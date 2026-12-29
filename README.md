@@ -35,17 +35,20 @@ Time Track: multi-timer day tracker at akshayprabhakant.com/time-track (Cloudfla
   `local_server.py` for development.
 - `frontend/` — Next.js static export (basePath `/time-track`) served by `worker.js`,
   composed with the site's theme and site row by site-shell.
-- `.github/workflows/ci.yml` — tests, then Deploy API, then Deploy Frontend; both deploys
-  refuse unless Cloudflare Access guards the app (`.github/scripts/access_check.py`).
+- `.github/workflows/` — `ci.yml`: tests, then on a merge to `main` a deploy to pre-prod
+  (preprod.akshayprabhakant.com/time-track, behind sign-in) and nowhere else. `deploy.yml`:
+  the deploy itself, for one environment. `release.yml`: started by hand, promotes the commit
+  pre-prod is running to the live site. The shared checks are the `portfolio-app` tool's
+  actions; `.github/scripts/smoke.py` is the smoke check.
 
-Setup, the Access split and local development: [docs/deploy.md](docs/deploy.md).
+Setup, the Access split, pre-prod, releases and local development: [docs/deploy.md](docs/deploy.md).
 Decisions, with the options rejected: [docs/adr](docs/adr/README.md).
 
 ## Tests
 
 ```sh
-python3 -B .github/scripts/test_access_check.py
+cd backend && uv run python -B -m unittest discover -s ../.github/scripts -p 'test_*.py'
 cd backend && uv run pytest -q
-cd frontend && npm run test:lib && npm run test:worker && npm run build && npm run test:export
+cd frontend && npm run test:config && npm run test:lib && npm run test:worker && npm run build && npm run test:export
 cd frontend && SITE_THEMES_DIR=/path/to/site-themes npm run test:views
 ```

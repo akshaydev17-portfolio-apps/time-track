@@ -1,7 +1,10 @@
 # Deploying Time Track
 
-A checklist, in order. Both deploy jobs refuse to run unless §A is in place, so nothing under
+A checklist, in order. A deploy refuses to run unless §A is in place, so nothing under
 `/time-track` is ever exposed without its sign-in.
+
+A merge to `main` deploys to pre-prod only (§E). The live site changes only in a release, which
+a person starts by hand for one commit that pre-prod is running (§F).
 
 **Status (2026-11-15): §A, §B and §C are done.** With the owner's approval they were applied
 with `portfolio-app`: the Access apps `time-track (/time-track)` (Allow on `time-track/*`) and
@@ -10,13 +13,26 @@ database `time-track` (its id is committed in `backend/wrangler.jsonc`), and the
 `production` environment with its two secrets. The steps below stay as the reference for
 what each one is and how to redo it.
 
+**Status (2026-12-29): the pre-prod twins exist.** With the owner's approval
+`portfolio-app bootstrap --env preprod` created the D1 database `time-track-preprod` (its id is
+committed in `env.preprod` of `backend/wrangler.jsonc`) and the GitHub `preprod` environment
+with its four secrets, and set both environments to take jobs from `main` only. The two pre-prod
+Workers are created by the first pre-prod deploy.
+
 ```
-akshayprabhakant.com/time-track/api/*         → backend Worker  (Python + D1)    backend/wrangler.jsonc
-akshayprabhakant.com/time-track*              → frontend Worker (static export)  frontend/wrangler.jsonc
-everything else                               → unchanged
+live (the top level of each wrangler.jsonc)
+akshayprabhakant.com/time-track/api/*          → time-track-backend           (Python + D1 time-track)
+akshayprabhakant.com/time-track*               → time-track-frontend          (static export)
+
+pre-prod (env.preprod of each wrangler.jsonc)
+preprod.akshayprabhakant.com/time-track/api/*  → time-track-backend-preprod   (Python + D1 time-track-preprod)
+preprod.akshayprabhakant.com/time-track*       → time-track-frontend-preprod  (static export)
+
+everything else, on either host                → unchanged
 ```
 
-The routes come from the two `wrangler.jsonc` files. The frontend route ends in `*` because
+The routes come from the two `wrangler.jsonc` files (`backend/`, `frontend/`). The pre-prod
+routes are the live paths on the other host, and nothing else. The frontend route ends in `*` because
 Workers routes match the query string too, so only a trailing `*` catches `/time-track?x=1`;
 it also catches paths like `/time-trackfoo`, which `worker.js` passes to the origin untouched.
 No site-wide path (`/api/*`, `/_next/*`, `/vendors/*`) is claimed: the export's code lives
@@ -59,10 +75,18 @@ curl -sI https://akshayprabhakant.com/time-track/workday    # 302 to <team>.clou
 curl -sI https://akshayprabhakant.com/time-track/api/me     # 302 to <team>.cloudflareaccess.com
 ```
 
-The deploy guard (`.github/scripts/access_check.py`) refuses any Bypass application that
-reaches `/time-track` and holds anything beyond those two destinations, and any signed-in
-path that is not behind an Allow-only application. Adding a public page means editing the
-Access app and `PUBLIC_DESTINATIONS` there.
+A release checks this before it changes anything (`portfolio-app check-access --env production`,
+in `deploy.yml`): it refuses any Bypass application that reaches `/time-track` and holds
+anything beyond those two destinations, and any signed-in path that does not resolve to an
+application with an Allow policy and no Bypass. Adding a public page means editing the Access
+app and the `public-path` list of that step. One thing it does not refuse, which the repo's own
+check did until 2026-12-29: a public page that is behind sign-in
+([ADR 005](adr/005-pre-prod-and-release/005-pre-prod-and-release.md)).
+
+**Pre-prod has no public page.** One Access application, `preprod (all apps)`, covers the whole
+of `preprod.akshayprabhakant.com` with the same allowed-email list, so `/time-track` asks for
+sign-in there too. Time Track gets no Access application of its own on that host. A pre-prod
+deploy checks that layout first (`portfolio-app check-access --env preprod`).
 
 How a request is decided: the public page is static and identical for everyone; it asks
 `/time-track/api/me` (signed in only), and shows the Trackers list when that answers, the demo
@@ -71,36 +95,92 @@ answers 401 to every API route without it.
 
 ## B. D1 (done)
 
+Two databases: `time-track` (live) and `time-track-preprod` (its twin, made by
+`portfolio-app bootstrap --env preprod`). What follows is how the live one was made.
+
 ```sh
 cd frontend && npm ci && cd ../backend
 ../frontend/node_modules/.bin/wrangler d1 create time-track
 ```
 
 Put the printed `database_id` into `backend/wrangler.jsonc` in place of
-`REPLACE_AFTER_d1_create` and commit it (it is not a secret). The deploy job applies
-`backend/migrations/` itself.
+`REPLACE_AFTER_d1_create` and commit it (it is not a secret). A deploy applies
+`backend/migrations/` itself, to its own environment's database.
 
-## C. GitHub `production` environment (done)
+## C. GitHub environments `production` and `preprod` (done)
+
+Both take jobs from the `main` branch only. `preprod` was made by
+`portfolio-app bootstrap --env preprod`: the same two secrets as below, plus
+`CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`, the Access service token `preprod-checks`
+that lets a deploy's smoke check through the pre-prod sign-in gate. `production` was made by
+hand:
 
 Settings → Environments → New environment `production`, with two environment secrets:
 
 - `CLOUDFLARE_ACCOUNT_ID`
 - `CLOUDFLARE_API_TOKEN`: the narrow deploy token. It needs Account · Workers Scripts · Edit,
   Zone · Workers Routes · Edit (on akshayprabhakant.com), Account · D1 · Edit, and Account ·
-  Access: Apps and Policies · Read (the deploy guard reads the Access apps; it never edits
-  them).
+  Access: Apps and Policies · Read (a deploy reads the Access apps; it never edits them).
 
 ## D. site-shell
 
 The frontend binds the `site-shell` Worker (akshaydev17-portfolio-apps/site-themes) for the theme and the
-site row; it is already deployed. Until Time Track is added to site-themes' app list (a
+site row; it is already deployed. The pre-prod frontend binds `site-shell-preprod`, which adds
+a small PRE-PROD ribbon to every page it composes. Until Time Track is added to site-themes' app list (a
 separate follow-up there), site-shell leaves the row as this app draws it, which already
 shows "Time Track" last and current.
 
-## E. Deploy
+## E. A merge deploys to pre-prod
 
-Push to `main` (or re-run the workflow). Test, then Deploy API (Access guard, D1 checks,
-migrations, Worker), then Deploy Frontend (Access guard, build, Worker).
+Push to `main`. `ci.yml` runs the tests, then calls `deploy.yml` for `preprod` with the merge
+commit. A manual run of `deploy.yml` on `main` (Actions → Deploy → Run workflow) deploys
+main's head to pre-prod again. Neither can reach the live Workers or the live database.
+
+The deploy job, in order: its Guard; `check-env` (the pre-prod environment of each
+`wrangler.jsonc` shares nothing with the live Worker); `check-access` (the pre-prod hostname is
+behind its one sign-in app); the frontend build; pending migrations on `time-track-preprod`;
+the API Worker, then the frontend Worker, each tagged with the commit; `verify-deploy`
+(Cloudflare says both run that commit); the smoke check on the pre-prod host
+(`.github/scripts/smoke.py`).
+
+**Pre-prod's data is a copy of the live data.** When a migration is pending, the deploy first
+replaces `time-track-preprod` with a copy of `time-track`, so the migration is rehearsed on
+today's rows at the live schema level. The first pre-prod deploy does this too: the twin starts
+empty, so every migration is pending. Between migrations the copy is not refreshed; to refresh
+it, run `deploy.yml` by hand with `refresh` ticked. Anything typed into pre-prod is lost at the
+next copy. The copy passes through the GitHub runner and this repository's logs are public, so
+the step prints table names and row counts only, keeps the dump outside the checkout and
+deletes it.
+
+A red pre-prod deploy is fixed or reverted before anything else merges: until a pre-prod deploy
+of a commit ends green, that commit cannot be released.
+
+## F. A release promotes one commit to the live site
+
+Only on the owner's word for that release. Then:
+
+```sh
+gh workflow run release.yml --ref main -f sha=<the full sha pre-prod is running>
+```
+
+`release.yml` calls `deploy.yml` for `production`. Its release gate passes only when the commit
+is on `main`, GitHub's newest `preprod` deployment of it succeeded, and Cloudflare says both
+pre-prod Workers are running it now. Then the same steps as §E, against the live names:
+`check-access` for the split of §A, the build, pending migrations on `time-track` (the Time
+Travel bookmark to restore to is printed first), the API Worker, the frontend Worker,
+`verify-deploy`.
+
+The release job requests nothing from the live host: Cloudflare answers GitHub's runners with
+403 on this zone. After a release, from any other machine, signed out:
+
+```sh
+python3 .github/scripts/smoke.py https://akshayprabhakant.com --host live
+```
+
+**Rolling back.** `portfolio-app rollback --env production --to <the last released commit>`
+puts both Workers back on the versions tagged with that commit; it does not touch the database.
+So a migration only adds in the release that introduces it, and old code keeps running on the
+new schema. Restoring the database to the bookmark a release printed loses every write since.
 
 ## Local development
 
