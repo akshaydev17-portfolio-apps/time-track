@@ -424,6 +424,14 @@ write to Cloudflare or GitHub:
   runs, the deploy commands, the tool's one version on every line, the two database commands
   run through the filter, both sign-in checks given the same paths before anything is built,
   and the Dependabot file.
+  Seven of them are about the copy: the declaration has the live database's name as its
+  only key and `users.email` among its entries; every declared column exists after every
+  migration and its placeholder is built from its table's one primary key; every column a
+  migration names after mail, an address or a contact is declared (by name only, so a column
+  that stores an address under another name is the author's to declare); the owner's
+  address is handed to the two steps that may copy, as an environment variable, to no other
+  step or job of any workflow and on no command line; and the tool is at a version that
+  replaces addresses.
 - **`.github/scripts/test_smoke.py`** (30 tests): the smoke check against a stand-in host. It
   passes a sound deployment of each kind and fails on each thing broken: no token, a refused
   token, Cloudflare's own 403, a page not composed, a page composed by the wrong shell, a
@@ -431,13 +439,6 @@ write to Cloudflare or GitHub:
   API route that does not reach the API, a path outside the app served as the app. The token is
   sent to the base URL's host only, a redirect is never followed, pre-prod mode refuses any
   host but the pre-prod one, and no body is printed.
-  Seven of them are about the copy: the declaration names `users.email` under the live
-  database's name; the column exists after every migration and its placeholder is built from
-  the table's one primary key; every column a migration names after mail, an address or a
-  contact is declared (by name only, so a column that stores an address under another name is
-  the author's to declare); the owner's address is handed to the two steps that may copy, as
-  an environment variable, to no other step or job of any workflow and on no command line;
-  and the tool is at a version that replaces addresses.
 - **`.github/scripts/test_quiet_d1.py`** (29 tests): the filter on what the tool at `v4.0.0`
   really printed (next item) and on lines of other shapes: no table count, row count or
   before-and-after count comes out; a copy that is not the export says `counts match: no` and

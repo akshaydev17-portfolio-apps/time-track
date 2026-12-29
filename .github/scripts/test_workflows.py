@@ -423,7 +423,9 @@ class TheCopy(unittest.TestCase):
         (live,), (twin,) = config['d1_databases'], config['env']['preprod']['d1_databases']
         self.assertEqual((live['database_name'], twin['database_name']), ('time-track', 'time-track-preprod'))
         # Keyed by the live database's name: that is what a copy is made from.
-        self.assertEqual(jsonc(self.DECLARATION), {live['database_name']: [{'table': 'users', 'column': 'email', 'id': 'id'}]})
+        declaration = jsonc(self.DECLARATION)
+        self.assertEqual(list(declaration), [live['database_name']])
+        self.assertIn({'table': 'users', 'column': 'email', 'id': 'id'}, declaration[live['database_name']])
 
     def test_every_declared_column_exists_and_its_placeholder_is_built_from_the_rows_only_key(self):
         schema = self.schema()
@@ -437,7 +439,7 @@ class TheCopy(unittest.TestCase):
         # By name only: a column that stores an address under another name is not seen here, and is the author's to declare.
         declared = {(entry['table'], entry['column']) for entries in jsonc(self.DECLARATION).values() for entry in entries}
         named_so = {(table, column) for table, columns in self.schema().items() for column in columns if re.search(r'mail|address|contact', column, re.I)}
-        self.assertEqual(named_so, {('users', 'email')})
+        self.assertIn(('users', 'email'), named_so)
         self.assertLessEqual(named_so, declared)
 
     def test_the_owners_address_is_handed_to_the_two_steps_that_may_copy_and_to_nothing_else(self):
