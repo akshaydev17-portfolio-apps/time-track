@@ -140,7 +140,8 @@ main's head to pre-prod again. Neither can reach the live Workers or the live da
 
 The deploy job, in order: its Guard; `check-env` (the pre-prod environment of each
 `wrangler.jsonc` shares nothing with the live Worker); `check-access` (the pre-prod hostname is
-behind its one sign-in app); the frontend build; pending migrations on `time-track-preprod`;
+behind its one sign-in app); the frontend build; the API Worker's install and a dry-run
+bundle, which uploads nothing; pending migrations on `time-track-preprod`;
 the API Worker, then the frontend Worker, each tagged with the commit; `verify-deploy`
 (Cloudflare says both run that commit); the smoke check on the pre-prod host
 (`.github/scripts/smoke.py`).
@@ -174,7 +175,7 @@ gh workflow run release.yml --ref main -f sha=<the full sha pre-prod is running>
 `release.yml` calls `deploy.yml` for `production`. Its release gate passes only when the commit
 is on `main`, GitHub's newest `preprod` deployment of it succeeded, and Cloudflare says both
 pre-prod Workers are running it now. Then the same steps as §E, against the live names:
-`check-access` for the split of §A, the build, pending migrations on `time-track` (the Time
+`check-access` for the split of §A, both builds, pending migrations on `time-track` (the Time
 Travel bookmark to restore to is printed first), the API Worker, the frontend Worker,
 `verify-deploy`.
 

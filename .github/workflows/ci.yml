@@ -15,11 +15,13 @@ on:
 permissions:
   contents: read
 
-# One run per branch at a time. A newer push to a pull request cancels the older run. On
-# main nothing is cancelled halfway, since a run there ends in a pre-prod deploy: runs
-# queue, in merge order, so pre-prod ends on the newest merge.
+# One run per branch and event at a time. A newer push to a pull request cancels the older
+# run. On main nothing is cancelled halfway, since a merge's run ends in a pre-prod deploy.
+# GitHub keeps one more run of a group waiting, and a newer one replaces it, so among
+# merges pre-prod ends on the newest. A manual run only tests: it has a group of its own,
+# so it never takes a waiting merge's place.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

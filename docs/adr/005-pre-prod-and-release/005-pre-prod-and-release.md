@@ -113,16 +113,18 @@ site-wide route exists and no other app's route is named.
 - `ci.yml`: the tests, on every pull request and push. On a push to `main` that passes them it
   calls `deploy.yml` for `preprod` with the merge commit.
 - `deploy.yml`: one job, for one environment. Its steps, in order: Guard; the release gate
-  (production only); `check-env`; `check-access`; the frontend build; `seed` (pre-prod, on
-  request); `migrate`; the API Worker; the frontend Worker; `verify-deploy`; the smoke check
-  (pre-prod). A manual run offers `preprod` only.
+  (production only); `check-env`; `check-access`; the frontend build; the API Worker's install
+  and dry-run bundle, so nothing is left to download for the first time once a database is
+  migrated; `seed` (pre-prod, on request); `migrate`; the API Worker; the frontend Worker;
+  `verify-deploy`; the smoke check (pre-prod). A manual run offers `preprod` only.
 - `release.yml`: started by hand with a commit; calls `deploy.yml` for `production`.
 
 The tool's actions `check-env`, `check-access`, `release-gate` and `verify-deploy` are named
-at exactly `@v2.0.0` on every line. `.github/dependabot.yml` is the election atlas's:
-Dependabot checks the actions daily, proposes a new version of the tool at once and alone, and
-groups every other action's upgrade into one pull request after its 3-day wait. An upgrade of
-the tool then goes through pre-prod and a release like any change.
+at one exact version on every line, `@v2.0.0` when this was written. `.github/dependabot.yml`
+is the election atlas's: Dependabot checks the actions daily, proposes a new version of the
+tool at once and alone, and groups every other action's upgrade into one pull request after
+its 3-day wait. An upgrade of the tool then goes through pre-prod and a release like any
+change.
 
 **The two database commands and the public log.** `migrate` and `seed` are the same tool's,
 at the version those lines name, but not run as actions: `.github/scripts/quiet_d1.py` clones
@@ -332,7 +334,9 @@ repos were followed, except on the second point.
 - A migration must only add in the release that introduces it. A rollback puts the Workers
   back and leaves the database, so the older code has to run on the newer schema.
 - The old `ci.yml` cancelled a run on `main` when a newer push arrived, which could stop a
-  deploy halfway. Runs on `main` now queue.
+  deploy halfway. A merge's run on `main` now waits for the one before it. GitHub keeps one
+  run waiting, so a newer merge replaces a waiting older one, whose commit it contains. A
+  manual run of `ci.yml` only tests and has its own group, so it replaces no waiting merge.
 - Not built here: feature switches, the rollback rehearsal on pre-prod, any page or behaviour
   change, and anything for the other apps.
 
@@ -355,15 +359,16 @@ write to Cloudflare or GitHub:
   `time-track`. `wrangler deploy --dry-run --env preprod` lists `env.SHELL
   (site-shell-preprod)`; without `--env`, `site-shell`. `--tag` and `--message` are accepted
   through pywrangler. `ci.yml` repeats the four dry runs on every pull request.
-- **`.github/scripts/test_workflows.py`** (40 tests): the three files parsed, and the Guard run
-  as bash with a runner's variables. It refuses `production` for every event but a manual
-  dispatch, any ref but `main`, a short sha, a pre-prod deploy of another commit, a missing
-  deploy secret and a pre-prod deploy without the service token. The rest hold the table above:
-  who calls `deploy.yml` with what, which steps write a database and under which conditions,
-  the order of the steps, the gate before any file of the commit runs, the deploy commands, the
-  tool's version on every line, the two database commands run through the filter at that same
-  version, both sign-in checks given the same paths before anything is built, and the
-  Dependabot file.
+- **`.github/scripts/test_workflows.py`** (40 tests): the three files parsed, and the Guard
+  and the release's closing step run as bash with a runner's variables. The closing step makes
+  no request and writes what was not checked to the summary. The Guard refuses `production`
+  for every event but a manual dispatch, any ref but `main`, a short sha, a pre-prod deploy of
+  another commit, a missing deploy secret and a pre-prod deploy without the service token. The
+  rest hold the table above: who calls `deploy.yml` with what, which steps write a database
+  and under which conditions, the order of the steps, the gate before any file of the commit
+  runs, the deploy commands, the tool's one version on every line, the two database commands
+  run through the filter, both sign-in checks given the same paths before anything is built,
+  and the Dependabot file.
 - **`.github/scripts/test_smoke.py`** (30 tests): the smoke check against a stand-in host. It
   passes a sound deployment of each kind and fails on each thing broken: no token, a refused
   token, Cloudflare's own 403, a page not composed, a page composed by the wrong shell, a
@@ -371,7 +376,7 @@ write to Cloudflare or GitHub:
   API route that does not reach the API, a path outside the app served as the app. The token is
   sent to the base URL's host only, a redirect is never followed, pre-prod mode refuses any
   host but the pre-prod one, and no body is printed.
-- **`.github/scripts/test_quiet_d1.py`** (19 tests): the filter on what the tool at `v2.0.0`
+- **`.github/scripts/test_quiet_d1.py`** (18 tests): the filter on what the tool at `v2.0.0`
   really printed (next item) and on lines of other shapes: no table count, row count or
   before-and-after count comes out; a copy that is not the export says `counts match: no` and
   fails the step even if the tool exited 0; a line of an unknown shape has its numbers hidden.

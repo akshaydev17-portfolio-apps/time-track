@@ -105,10 +105,6 @@ class WhatIsPrinted(unittest.TestCase):
         out, _ = printed(REFRESH)
         self.assertEqual(out, ['"time-track-preprod": replaced by a copy of the live database', '  counts match: yes', '  foreign-key violations: none'])
 
-    def test_a_copy_followed_by_after_seed_says_so(self):
-        out, _ = printed(REFRESH.replace('0 foreign-key violations', '0 foreign-key violations; preprod/after-seed.sql applied'))
-        self.assertEqual(out[0], '"time-track-preprod": replaced by a copy of the live database, then preprod/after-seed.sql was applied')
-
     def test_nothing_pending_is_printed_as_the_tool_wrote_it(self):
         out, quiet = printed(NOTHING_PENDING)
         self.assertEqual(out, NOTHING_PENDING.splitlines())

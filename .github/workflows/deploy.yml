@@ -49,8 +49,9 @@ name: Deploy
 #     API ask for sign-in, and a Bypass app that reaches /time-track holds only the public
 #     page and its code; checked twice, by the tool's check-access and by this repo's own
 #     .github/scripts/access_check.py, which refuses layouts the tool's check passes.
-#  5. The frontend is built (the Next.js static export), so a build that fails stops the
-#     run before any database or Worker is changed.
+#  5. The frontend is built (the Next.js static export), then the API Worker's tools are
+#     installed and it is bundled as a dry run, so an install or a build that fails stops
+#     the run before any database or Worker is changed.
 #  6. preprod only, and only on a manual run with `refresh`: seed replaces
 #     time-track-preprod with a copy of the live database.
 #  7. migrate: applies the migrations this environment's database does not have yet: the
@@ -278,6 +279,18 @@ jobs:
           npm run build
           npm run test:export
 
+      # Also before any database or Worker is changed. `uv sync` resolves the dev group, which
+      # provides pywrangler; the dry run makes pywrangler fetch what it needs (the Workers
+      # Python, the vendored modules, wrangler) and uploads nothing.
+      - name: Backend — install and bundle (nothing is uploaded)
+        working-directory: backend
+        env:
+          WRANGLER_ENV: ${{ inputs.environment == 'preprod' && '--env preprod' || '' }}
+        run: |
+          uv sync
+          # shellcheck disable=SC2086
+          uv run pywrangler deploy --dry-run --outdir "$RUNNER_TEMP/backend" $WRANGLER_ENV
+
       # Pre-prod only, and only when a person asked for it on a manual run. `seed` takes no
       # environment: it reads the live database (one export) and writes only its twin.
       # quiet_d1.py runs the tool's command and keeps every count out of this public log.
@@ -300,11 +313,6 @@ jobs:
       - name: Apply pending migrations to the live database (production)
         if: inputs.environment == 'production' && github.event_name == 'workflow_dispatch'
         run: python3 .github/scripts/quiet_d1.py migrate production
-
-      # `uv sync` resolves the dev group, which is what provides pywrangler.
-      - name: Backend — sync the dev environment
-        working-directory: backend
-        run: uv sync
 
       # The API first, so a failed API deploy never leaves new pages live with the old API
       # behind them. The version carries the commit as its tag, so what is running can be

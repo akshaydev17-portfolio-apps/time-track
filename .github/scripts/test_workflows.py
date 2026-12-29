@@ -6,8 +6,8 @@ Run, from backend/ (PyYAML is in its dev group):
 Each workflow file is parsed as YAML into its triggers, jobs and steps. The tests then do
 two things:
 
-  * run the deploy's Guard step as bash, with a runner's environment variables, and assert
-    what it exits with and says;
+  * run the deploy's Guard step and the step that closes a release as bash, with a runner's
+    environment variables, and assert what each exits with, says and starts;
   * assert on the parsed model: which trigger starts what, which GitHub environment a job
     runs in, the inputs of every action of the portfolio-app tool, the deploy commands, and
     the order of a deploy's steps.
@@ -19,10 +19,14 @@ does on GitHub and Cloudflare, only a real run shows
 (docs/adr/005-pre-prod-and-release/005-pre-prod-and-release.md).
 """
 
+import itertools
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -37,7 +41,6 @@ WORKFLOWS = REPO / '.github' / 'workflows'
 ALL = ('ci.yml', 'deploy.yml', 'release.yml')
 DEPLOY = './.github/workflows/deploy.yml'
 TOOL = 'akshaydev17-portfolio-apps/my-skills-package/actions/'
-TOOL_VERSION = 'v2.0.0'
 ON_MERGE = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 PREPROD_ONLY = "inputs.environment == 'preprod'"
 PRODUCTION_ONLY = "inputs.environment == 'production'"
@@ -46,6 +49,7 @@ A_SHA = 'a379796bf8a5fb7bcc877c2ee05ee8fc8bfa5a5e'
 ANOTHER_SHA = '036f760c2f1d4e5b6a7988776655443322110fed'
 TOKEN_SECRETS = ('CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET')
 # The tool's two database commands, run through quiet_d1.py so that no count reaches the log.
+QUIET_D1 = '.github/scripts/quiet_d1.py'
 SEED = 'python3 .github/scripts/quiet_d1.py seed'
 MIGRATE = {'preprod': 'python3 .github/scripts/quiet_d1.py migrate preprod', 'production': 'python3 .github/scripts/quiet_d1.py migrate production'}
 DATABASE_COMMANDS = (SEED, *MIGRATE.values())
@@ -95,6 +99,21 @@ def running(command):
     return [step for step in deploy_steps() if step.get('run', '').strip() == command]
 
 
+def commands(step):
+    """Each command of a step's script as the list of its arguments, without the comments."""
+    for line in step.get('run', '').replace('\\\n', ' ').splitlines():
+        words = shlex.shlex(line, posix=True, punctuation_chars=True)
+        words.whitespace_split = True
+        for is_operator, command in itertools.groupby(words, key=lambda word: word[:1] in tuple('();<>|&')):
+            if not is_operator:
+                yield list(command)
+
+
+def names(step, word):
+    """Whether `word` is an argument of a command the step runs."""
+    return any(word in command for command in commands(step))
+
+
 def tool_action(step):
     """The portfolio-app action a step uses (`check-env`), or None."""
     uses = step.get('uses', '')
@@ -115,6 +134,14 @@ def named(fragment):
     return lambda step: fragment in step.get('name', '')
 
 
+def run_script(step, env):
+    """Runs a step's script as a runner would, with `env` as its whole environment."""
+    # No standard input: handed a socket there, bash takes itself for a remote shell and
+    # reads the user's ~/.bashrc first, whose output would be taken for the step's.
+    return subprocess.run([shutil.which('bash'), '-e', '-o', 'pipefail', '-c', step['run']], env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=30)
+
+
 def guard(**env):
     """Runs the deploy's Guard step as a runner would. Returns (exit code, what it printed)."""
     step = deploy_steps()[0]
@@ -125,10 +152,7 @@ def guard(**env):
         'CLOUDFLARE_API_TOKEN': 'token', 'CLOUDFLARE_ACCOUNT_ID': 'account',
         'CF_ACCESS_CLIENT_ID': 'id', 'CF_ACCESS_CLIENT_SECRET': 'secret',
     }
-    # No standard input: handed a socket there, bash takes itself for a remote shell and
-    # reads the user's ~/.bashrc first, whose output would be taken for the Guard's.
-    done = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], env={**base, **env}, stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, timeout=30)
+    done = run_script(step, {**base, **env})
     return done.returncode, done.stdout + done.stderr
 
 
@@ -143,7 +167,7 @@ class TheFiles(unittest.TestCase):
 
 class TheTool(unittest.TestCase):
     def test_its_actions_are_taken_at_one_exact_version_on_every_line(self):
-        used = set()
+        version, used = quiet_d1.tool_version(), set()
         for name in ALL:
             for item in every_job_and_step(name):
                 uses = item.get('uses', '')
@@ -151,14 +175,13 @@ class TheTool(unittest.TestCase):
                     continue
                 match = re.fullmatch(rf'{re.escape(TOOL)}([a-z-]+)@(.+)', uses)
                 self.assertIsNotNone(match, f'{name}: {uses}')
-                self.assertEqual(match.group(2), TOOL_VERSION, f'{name}: {uses}')
+                self.assertEqual(match.group(2), version, f'{name}: {uses}')
                 used.add(match.group(1))
         # Not `migrate` and not `seed`: an action's output cannot be filtered, and theirs holds row counts.
         self.assertEqual(used, {'check-env', 'check-access', 'release-gate', 'verify-deploy'})
 
-    def test_its_two_database_commands_run_at_that_same_version_through_the_filter(self):
-        self.assertEqual(quiet_d1.tool_version(), TOOL_VERSION)
-        self.assertEqual([step['run'].strip() for step in deploy_steps() if 'quiet_d1' in step.get('run', '')], list(DATABASE_COMMANDS))
+    def test_its_two_database_commands_run_through_the_filter(self):
+        self.assertEqual([step['run'].strip() for step in deploy_steps() if names(step, QUIET_D1)], list(DATABASE_COMMANDS))
         for command in DATABASE_COMMANDS:
             (step,) = running(command)
             # The deploy token reaches the tool from the job's environment, as for every step, never from a command line.
@@ -211,12 +234,11 @@ class WhoStartsWhat(unittest.TestCase):
         self.assertEqual(jobs('ci.yml')['deploy-preprod']['secrets'], 'inherit')  # the deploy's, from its environment
 
     def test_every_deploy_command_ci_runs_itself_is_a_dry_run(self):
-        commands = [line.strip() for step in jobs('ci.yml')['test']['steps'] for line in step.get('run', '').splitlines()
-                    if re.search(r'\bdeploy\b', line)]
-        self.assertEqual(len(commands), 4)
-        for command in commands:
+        deploys = [command for step in jobs('ci.yml')['test']['steps'] for command in commands(step) if 'deploy' in command]
+        self.assertEqual(len(deploys), 4)
+        for command in deploys:
             self.assertIn('--dry-run', command)
-        self.assertEqual(sum('--env preprod' in c for c in commands), 2)
+        self.assertEqual([command[command.index('--env') + 1] for command in deploys if '--env' in command], ['preprod', 'preprod'])
 
     def test_the_release_is_started_by_hand_with_a_commit_and_deploys_exactly_that_commit(self):
         self.assertEqual(set(triggers('release.yml')), {'workflow_dispatch'})
@@ -250,7 +272,7 @@ class WhoStartsWhat(unittest.TestCase):
 
     def test_each_environment_has_its_own_queue_and_a_deploy_is_never_cancelled_halfway(self):
         self.assertEqual(jobs('deploy.yml')['deploy']['concurrency'], {'group': 'deploy-${{ inputs.environment }}', 'cancel-in-progress': False})
-        self.assertEqual(workflow('ci.yml')['concurrency'], {'group': '${{ github.workflow }}-${{ github.ref }}',
+        self.assertEqual(workflow('ci.yml')['concurrency'], {'group': '${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}',
                                                               'cancel-in-progress': "${{ github.event_name == 'pull_request' }}"})
 
     def test_every_job_that_reaches_the_gate_may_read_the_deployment_records(self):
@@ -319,7 +341,7 @@ class TheDatabases(unittest.TestCase):
         for name in ALL:
             for job in jobs(name).values():
                 for step in job.get('steps', []):
-                    self.assertIsNone(re.search(r'\bd1\b', step.get('run', '')), f'{name}: {step.get("name")}')
+                    self.assertFalse(names(step, 'd1'), f'{name}: {step.get("name")}')
 
     def test_the_steps_that_write_a_database_are_the_tools_seed_and_migrate(self):
         self.assertEqual([step['name'] for command in DATABASE_COMMANDS for step in running(command)], [
@@ -328,7 +350,7 @@ class TheDatabases(unittest.TestCase):
             'Apply pending migrations to the live database (production)'])
         for name in ('ci.yml', 'release.yml'):
             for item in every_job_and_step(name):
-                self.assertNotIn('quiet_d1', item.get('run', ''), name)
+                self.assertFalse(names(item, QUIET_D1), name)
                 self.assertNotIn(tool_action(item), ('seed', 'migrate'), name)
 
     def test_the_copy_of_the_live_database_is_made_on_request_only_and_only_into_pre_prod(self):
@@ -343,11 +365,11 @@ class TheDatabases(unittest.TestCase):
         self.assertEqual(preprod['if'], PREPROD_ONLY)
         self.assertEqual(production['if'], f"{PRODUCTION_ONLY} && github.event_name == 'workflow_dispatch'")
         for step in deploy_steps():  # and no step is handed the environment to migrate by an input
-            if 'quiet_d1' in step.get('run', ''):
+            if names(step, QUIET_D1):
                 self.assertNotIn('$', step['run'], step['name'])
 
     def test_the_live_database_is_written_by_one_step_and_only_in_a_release(self):
-        writers = [step for step in deploy_steps() if 'quiet_d1' in step.get('run', '') and PREPROD_ONLY not in step['if']]
+        writers = [step for step in deploy_steps() if names(step, QUIET_D1) and PREPROD_ONLY not in step['if']]
         self.assertEqual([step['run'].strip() for step in writers], [MIGRATE['production']])
         self.assertEqual([step['name'] for step in writers], ['Apply pending migrations to the live database (production)'])
         # ... which the Guard lets no merge reach (TheGuard), and which comes after the release gate:
@@ -371,7 +393,8 @@ class TheDeploy(unittest.TestCase):
         order = [index_of(p) for p in (
             named('Guard'), lambda s: s.get('uses', '').startswith('actions/checkout'), lambda s: tool_action(s) == 'release-gate',
             lambda s: tool_action(s) == 'check-env', named('sign-in app (preprod)'), named('guards Time Track (production)'),
-            named('by this repo\'s own rules'), named('static export build'), named('copy of the live one'), named('pre-prod database (preprod)'),
+            named('by this repo\'s own rules'), named('static export build'), named('Backend — install and bundle'),
+            named('copy of the live one'), named('pre-prod database (preprod)'),
             named('live database (production)'), named('Deploy the API Worker'), named('Deploy the frontend Worker'),
             lambda s: tool_action(s) == 'verify-deploy', named('Smoke-check'), named('did not check'))]
         self.assertEqual(order, sorted(order))
@@ -384,7 +407,7 @@ class TheDeploy(unittest.TestCase):
             lines = [line for line in step['run'].splitlines() if not line.lstrip().startswith('#')]
             self.assertEqual(lines, [f'{command} $WRANGLER_ENV --tag "$SHA" --message "$SHA"'])
             self.assertNotIn('if', step)
-        deploys = [s['name'] for s in deploy_steps() if re.search(r'\bdeploy\b', s.get('run', ''))]
+        deploys = [s['name'] for s in deploy_steps() for command in commands(s) if 'deploy' in command and '--dry-run' not in command]
         self.assertEqual(deploys, ['Deploy the API Worker', 'Deploy the frontend Worker'])
 
     def test_cloudflare_is_asked_which_commit_both_workers_run_in_every_deploy(self):
@@ -440,10 +463,21 @@ class TheDeploy(unittest.TestCase):
     def test_a_release_requests_nothing_from_the_live_host_and_says_so(self):
         step = deploy_steps()[index_of(named('did not check'))]
         self.assertEqual(step['if'], PRODUCTION_ONLY)
-        self.assertIn('Not checked by this run', step['run'])
-        self.assertIn('--host live', step['run'])
-        for word in ('curl', 'wget', 'smoke.py "'):
-            self.assertNotIn(word, step['run'])
+        with tempfile.TemporaryDirectory() as scratch:
+            # The step's whole PATH: any other program is not found, which fails the step.
+            bin_, calls, summary = Path(scratch, 'bin'), Path(scratch, 'calls'), Path(scratch, 'summary')
+            bin_.mkdir()
+            calls.touch()
+            for program in ('curl', 'wget', 'python3'):
+                (bin_ / program).write_text(f'#!/bin/sh\necho "{program} $*" >> "{calls}"\n', encoding='utf-8')
+                (bin_ / program).chmod(0o755)
+            done = run_script(step, {'PATH': str(bin_), 'SHA': A_SHA, 'DOMAIN': access_check.HOST, 'GITHUB_STEP_SUMMARY': str(summary)})
+            self.assertEqual((done.returncode, done.stdout + done.stderr), (0, ''))
+            self.assertEqual(calls.read_text(encoding='utf-8'), '')
+            said = summary.read_text(encoding='utf-8')
+        self.assertIn(f'are running `{A_SHA}`', said)
+        self.assertIn(f'Not checked by this run: any page or API answer on https://{access_check.HOST}/time-track.', said)
+        self.assertIn(f'`python3 .github/scripts/smoke.py https://{access_check.HOST} --host live`', said)
 
 
 if __name__ == '__main__':

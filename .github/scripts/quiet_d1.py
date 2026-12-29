@@ -45,7 +45,7 @@ SCRUBBED = 'Each number in a line this step does not know the shape of is shown 
 
 DB = r'"(?P<db>[^"]+)"'
 SEEDED = re.compile(rf"seeded {DB} from a copy of prod: \d+ table\(s\), \d+ row\(s\); every table had the export's row count, "
-                    r'0 foreign-key violations(?P<after>; preprod/after-seed\.sql applied)?')
+                    r'0 foreign-key violations')
 TABLE_ROWS = re.compile(r'  \S.*: \d+')
 APPLIED = re.compile(r'  applied \d+ migration\(s\); 0 foreign-key violations; rows per table, before → after:')
 CHANGED = re.compile(r'    (?P<table>\S.*): (?:\d+|\(new\)) → (?:\d+|\(dropped\))')
@@ -92,8 +92,7 @@ class Quiet:
         if seeded:
             self._in_rows = True
             self.counts_match = self.counts_match is not False
-            after = ', then preprod/after-seed.sql was applied' if seeded['after'] else ''
-            return [f'"{seeded["db"]}": replaced by a copy of the live database{after}', '  counts match: yes', '  foreign-key violations: none']
+            return [f'"{seeded["db"]}": replaced by a copy of the live database', '  counts match: yes', '  foreign-key violations: none']
         if APPLIED.fullmatch(line):
             self._changed = []
             return ['  applied; foreign-key violations: none']

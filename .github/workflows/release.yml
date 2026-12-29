@@ -14,10 +14,10 @@ name: Release
 # of it. The gate passes only when the commit is on main, GitHub's newest preprod
 # deployment of it succeeded, and Cloudflare says time-track-backend-preprod and
 # time-track-frontend-preprod are running it now. deploy.yml then checks the live sign-in
-# layout, builds the frontend, applies the commit's pending migrations to the live
-# database time-track (the restore point is printed first), deploys the API Worker and
-# then the frontend Worker tagged with the sha, and requires Cloudflare to read the sha
-# back from both.
+# layout, builds the frontend, bundles the API Worker, applies the commit's pending
+# migrations to the live database time-track (the restore point is printed first), deploys
+# the API Worker and then the frontend Worker tagged with the sha, and requires Cloudflare
+# to read the sha back from both.
 #
 # Nothing else deploys the live Workers or writes the live database: a merge to main
 # reaches pre-prod only, and a manual run of deploy.yml offers pre-prod only.
