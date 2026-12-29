@@ -1,8 +1,14 @@
 """Refuse a deploy unless Cloudflare Access guards Time Track the way it should.
 
-Both deploy jobs in .github/workflows/ci.yml run this before they deploy anything: the
-login check that comes before any exposure. Whenever the Access split of docs/deploy.md §A
-is not in place it refuses, so nothing deploys.
+A release (.github/workflows/deploy.yml, for production) runs this before it builds,
+migrates or deploys anything: the login check that comes before any exposure. Whenever the
+Access split of docs/deploy.md §A is not in place it refuses, so nothing reaches the live
+site. It checks the live host only; pre-prod has one sign-in app over its whole hostname,
+which the portfolio-app tool's check-access checks.
+
+The same job also runs the tool's `check-access --env production`. This script stays
+because it refuses layouts that one passes
+(docs/adr/005-pre-prod-and-release/005-pre-prod-and-release.md lists them).
 
 It asks the Cloudflare API rather than requesting pages: Cloudflare answers GitHub's runners
 with a bare 403 and no redirect to the Access login, so a curl check (or

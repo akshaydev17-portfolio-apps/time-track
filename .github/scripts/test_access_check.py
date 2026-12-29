@@ -99,6 +99,42 @@ class Refuses(unittest.TestCase):
         self.assertRefused(apps, f"covers {H}/time-track/new")
 
 
+class RefusesWhatTheToolsCheckPasses(unittest.TestCase):
+    """Why this check stays beside the portfolio-app tool's `check-access --env production`.
+
+    Each layout here is refused by this check and passed by the tool's at v4.0.0, which is the
+    same file as at v2.0.0, with the inputs deploy.yml gives it (both were run on these layouts on 2026-12-29;
+    docs/adr/005-pre-prod-and-release/005-pre-prod-and-release.md has the table).
+    """
+
+    assertRefused = Refuses.assertRefused
+
+    def test_public_page_behind_sign_in_with_its_code_public(self):
+        apps = [SIGNED_IN, app("page", [f"{H}/time-track"], ["allow"]), app("code", [f"{H}/time-track/_next/*"], ["bypass"])]
+        self.assertRefused(apps, "has no Bypass policy, so the public page is behind sign-in")
+
+    def test_bypass_destination_written_with_a_scheme_or_in_upper_case(self):
+        for uri in (f"https://{H}/time-track/api/*", f"{H.upper()}/time-track/api/*"):
+            self.assertRefused(PLANNED + [app("extra", [uri], ["bypass"])],
+                               f"holds destinations outside the public list: {H}/time-track/api/*", "so anyone can reach a signed-in-only path")
+
+    def test_bypass_destination_with_a_wildcard_in_the_middle(self):
+        for uri in (f"{H}/*/api/*", f"{H}/*/workday"):
+            self.assertRefused(PLANNED + [app("extra", [uri], ["bypass"])], f"holds destinations outside the public list: {uri}")
+
+    def test_allow_app_on_exact_paths_only_leaves_the_paths_below_them_uncovered(self):
+        exact = [f"{H}/time-track/{p}" for p in ("new", "signin", "tracker", "workday", "index.html", "api/me", "api/trackers")]
+        self.assertRefused([PUBLIC_APP, app("time-track (/time-track)", exact, ["allow"])],
+                           f"application covers {H}/time-track/workday/charts", f"application covers {H}/time-track/api/trackers/workday/history")
+
+    def test_second_app_on_the_same_destination_that_lets_nobody_in(self):
+        apps = [SIGNED_IN, app("lockout", [f"{H}/time-track/*"], ["deny"]), PUBLIC_APP]
+        self.assertRefused(apps, "'lockout', the most specific one covering", "has no Allow policy, so nobody can sign in")
+
+    def test_allow_app_with_no_type_is_not_taken_for_a_self_hosted_one(self):
+        self.assertRefused([app("time-track (/time-track)", [f"{H}/time-track/*"], ["allow"], type=None), PUBLIC_APP], f"covers {H}/time-track/new")
+
+
 class Matching(unittest.TestCase):
     def test_exact_beats_wildcard_and_wildcard_skips_its_parent(self):
         self.assertEqual([a["name"] for a in resolve(PLANNED, "/time-track")], ["time-track (public)"])

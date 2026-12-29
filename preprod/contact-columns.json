@@ -1,0 +1,15 @@
+// What this app tells the portfolio-app tool about its pre-prod copy of the live database.
+//
+// A pre-prod copy holds nobody's stored email address but the owner's. After every copy of
+// the live database "time-track" into "time-track-preprod", the tool rewrites each column
+// listed here: a row that holds the owner's address keeps it, and every other row gets
+// `user-<id>@preprod.invalid`, built from that row's `id` column. Then it proves it, and
+// empties the copy if the proof fails.
+//
+// `users.email` is the only column of this database that stores an address
+// (backend/migrations/0001_init.sql). A migration that adds another one adds it here in the
+// same pull request; an entry is removed only after the release that drops its column from
+// live. docs/adr/005-pre-prod-and-release has the reasons.
+{
+  "time-track": [{ "table": "users", "column": "email", "id": "id" }]
+}
