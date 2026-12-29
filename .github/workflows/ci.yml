@@ -29,11 +29,11 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -111,7 +111,7 @@ jobs:
       # export behind worker.js with the real site-shell (local workerd, no account) and the
       # Python API over SQLite: desktop and phone, light and dark, no sideways scroll, no
       # console error. site-themes is public; its main branch is what deploys site-shell.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: akshaydev17-portfolio-apps/site-themes
           ref: main
