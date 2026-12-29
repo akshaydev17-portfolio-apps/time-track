@@ -158,7 +158,7 @@ its twin.
 | `deploy.yml`, manual run (`preprod` is the only choice) | `deploy` | read only: one export, when `refresh` is ticked or a migration is pending | as above; with `refresh`, emptied and refilled first |
 | `release.yml`, manual run | `production` → `deploy.yml` `deploy` for `production` | **written**: the commit's pending migrations, after the Time Travel bookmark is printed; then served by the live API Worker | not written. The release gate reads the pre-prod Workers' versions, not the database |
 
-So one step writes the live database, `migrate` with `env: production`, and three things keep
+So one step writes the live database, `quiet_d1.py migrate production`, and three things keep
 a merge away from it, each inside the workflow:
 
 1. `ci.yml` passes the word `preprod`, written out, and a manual run of `deploy.yml` offers no

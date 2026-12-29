@@ -1,7 +1,7 @@
 # Deploying Time Track
 
-A checklist, in order. A deploy refuses to run unless §A is in place, so nothing under
-`/time-track` is ever exposed without its sign-in.
+A checklist, in order. A deploy refuses to run unless its host's sign-in layout from §A is in
+place, so nothing under `/time-track` is ever exposed without its sign-in.
 
 A merge to `main` deploys to pre-prod only (§E). The live site changes only in a release, which
 a person starts by hand for one commit that pre-prod is running (§F).
