@@ -1,8 +1,10 @@
 name: CI
 
-# Tests run on every push, every pull request and every manual dispatch. The two deploys run
-# only on main, only after the tests pass, and only once Cloudflare Access guards Time Track
-# (docs/deploy.md §A): both deploy jobs check that first and refuse otherwise.
+# Tests run on every pull request, every push to main and every manual dispatch. They need
+# no Cloudflare access. On a push to main that passes them, deploy.yml, which does need
+# access, is called for pre-prod (preprod.akshayprabhakant.com, behind sign-in), and for
+# pre-prod only. The live site is deployed by release.yml, which a person starts by hand
+# with the commit to release; nothing here reaches the live Workers or the live database.
 
 on:
   push:
@@ -10,9 +12,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# One run per branch at a time. A newer push to a pull request cancels the older run. On
+# main nothing is cancelled halfway, since a run there ends in a pre-prod deploy: runs
+# queue, in merge order, so pre-prod ends on the newest merge.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -21,35 +29,55 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # ── deploy guard ─────────────────────────────────────────────────────
-      # The Access check both deploy jobs run, against fixture app lists: the live split
-      # passes; no app at all, the bootstrap default (one Allow app over the whole prefix,
-      # hiding the public page) and every widened Bypass are refused.
-      - name: Deploy guard — Access check rules
-        run: python3 -B .github/scripts/test_access_check.py
-
-      # ── backend ──────────────────────────────────────────────────────────
       - uses: astral-sh/setup-uv@v6
 
-      # `uv sync` resolves the dev group, which is what provides pywrangler for the deploy.
-      - name: Backend — sync the dev environment
-        working-directory: backend
-        run: uv sync
-
-      - name: Backend — tests
-        working-directory: backend
-        run: uv run pytest -q
-
-      # ── frontend ─────────────────────────────────────────────────────────
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      # ── deploy guards ────────────────────────────────────────────────────
+      # Wrangler copies the live routes into an environment that does not state its own,
+      # so a pull request is refused here, before anything can deploy, if env.preprod of
+      # either Worker config could touch a live resource. The check reads the two files
+      # and, with the job's own token, how the GitHub environments preprod and production
+      # are restricted (each must take jobs from main only). It needs no Cloudflare token.
+      - name: The pre-prod environment shares nothing with the live Workers (portfolio-app check-env)
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        with:
+          domain: akshayprabhakant.com
+
+      # `uv sync` resolves the dev group, which is what provides pywrangler for the deploy
+      # and PyYAML for the workflow tests.
+      - name: Backend — sync the dev environment
+        working-directory: backend
+        run: uv sync
+
+      # The deploy's own helpers: the smoke check against a stand-in deployment (it must
+      # fail on each thing broken, and never send the sign-in gate's service token to
+      # another host), and what the three workflows may and may not do to each database
+      # and to the live Workers (the Guard step is run as a runner would run it).
+      - name: Deploy helper tests (smoke check, the workflows' rules)
+        working-directory: backend
+        run: uv run python -B -m unittest discover -s ../.github/scripts -p 'test_*.py' -v
+
+      - name: Backend — tests
+        working-directory: backend
+        run: uv run pytest -q
+
+      # ── frontend ─────────────────────────────────────────────────────────
       - name: Frontend — install
         working-directory: frontend
         run: npm ci
+
+      # Both Worker configs as wrangler's own reader resolves them for each environment
+      # (check-env above reads the files as written): the pre-prod twins share no route,
+      # address, database or service with the live Workers, and each live Worker's
+      # resolved config is what it was before pre-prod existed.
+      - name: Worker configs, as wrangler resolves them for the live Workers and for pre-prod
+        working-directory: frontend
+        run: npm run test:config
 
       - name: Frontend — library tests
         working-directory: frontend
@@ -89,126 +117,37 @@ jobs:
           SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
         run: npm run test:views
 
-  deploy-api:
-    name: Deploy API
-    runs-on: ubuntu-latest
+      # With the commands the deploy uses. A dry run needs no account and uploads nothing;
+      # it prints each environment's bindings. Last, since pywrangler writes its vendored
+      # modules into backend/.
+      - name: Bundle both Workers exactly as a deploy would, for the live Workers and for pre-prod (nothing is uploaded)
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          cd "$GITHUB_WORKSPACE/frontend"
+          npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/frontend"
+          npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/frontend-preprod" --env preprod
+          cd "$GITHUB_WORKSPACE/backend"
+          uv run pywrangler deploy --dry-run --outdir "$RUNNER_TEMP/backend"
+          uv run pywrangler deploy --dry-run --outdir "$RUNNER_TEMP/backend-preprod" --env preprod
+
+  # A push to main (a merge) that passes the tests deploys by itself, to pre-prod and
+  # nowhere else, through the deploy workflow a manual dispatch also runs. The live
+  # Workers and the live database are not touched by a merge: they change only when
+  # release.yml promotes a commit pre-prod is running (docs/deploy.md §F).
+  # Re-run this job only if no newer merge has deployed since: a re-run deploys its own,
+  # older commit over the newer one on pre-prod. Skipped on pull_request and on a manual
+  # dispatch of this workflow.
+  deploy-preprod:
+    name: Deploy to pre-prod
     needs: test
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    environment: production
-    steps:
-      - uses: actions/checkout@v6
-
-      # Login before exposure: refuse to deploy unless Access keeps the trackers pages and the
-      # API signed in only, and opens only the public page (docs/deploy.md §A, §E).
-      - name: Check Cloudflare Access guards Time Track
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python3 .github/scripts/access_check.py
-
-      # The D1 id is committed, not a secret: refuse while it is still the placeholder.
-      - name: Check the D1 database_id is set
-        run: |
-          if grep -q 'REPLACE_AFTER' backend/wrangler.jsonc; then
-            echo "::error::backend/wrangler.jsonc still holds the REPLACE_AFTER_d1_create placeholder. Create the D1 database and commit its database_id first (docs/deploy.md §B)."
-            exit 1
-          fi
-
-      - name: Check the deploy secrets are present
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          missing=0
-          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
-            if [ -z "${!v}" ]; then
-              echo "::error::$v is not set. Add it under Settings → Environments → production → Environment secrets (docs/deploy.md §C)."
-              missing=1
-            fi
-          done
-          exit $missing
-
-      # The "Edit Cloudflare Workers" token template carries no D1 permission; without this the
-      # migration below fails (or silently does nothing) after a green deploy.
-      - name: Check the token can reach D1
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          body=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database")
-          if ! printf '%s' "$body" | grep -q '"success": *true'; then
-            echo "::error::This token cannot reach D1. Add 'Account · D1 · Edit' to it, then re-run. Cloudflare said:"
-            printf '%s\n' "$body" | head -c 400
-            exit 1
-          fi
-          echo "Token can reach D1."
-
-      - uses: astral-sh/setup-uv@v6
-
-      # wrangler is pinned as an exact devDependency in frontend/package.json.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install the pinned wrangler
-        working-directory: frontend
-        run: npm ci
-
-      # Migrations before the deploy: the new Worker may need a table the old one never made.
-      # `migrations apply` only applies what d1_migrations says is outstanding.
-      - name: Apply D1 migrations
-        working-directory: backend
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: ../frontend/node_modules/.bin/wrangler d1 migrations apply time-track --remote
-
-      - name: Deploy the Worker
-        working-directory: backend
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: uv run pywrangler deploy
-
-  deploy-frontend:
-    name: Deploy Frontend
-    runs-on: ubuntu-latest
-    # After the API, so a failed API deploy never leaves the pages live with nothing behind them.
-    needs: [test, deploy-api]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    environment: production
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Check Cloudflare Access guards Time Track
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python3 .github/scripts/access_check.py
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Frontend — install
-        working-directory: frontend
-        run: npm ci
-
-      # Empty NEXT_PUBLIC_API_BASE: same-origin /time-track/api/* calls.
-      - name: Frontend — static export build
-        working-directory: frontend
-        env:
-          NEXT_PUBLIC_API_BASE: ''
-        run: npm run build
-
-      - name: Deploy the frontend Worker
-        working-directory: frontend
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # What deploy.yml's job asks for; a called workflow gets no more than this.
+    permissions:
+      contents: read
+      deployments: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: preprod
+      sha: ${{ github.sha }}
+    secrets: inherit

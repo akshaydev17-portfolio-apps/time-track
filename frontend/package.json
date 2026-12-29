@@ -8,6 +8,7 @@
     "build:check": "NEXT_DIST_DIR=.next-build next build",
     "test:lib": "node --experimental-strip-types --test lib/*.test.ts",
     "test:worker": "node --test worker.test.mjs",
+    "test:config": "node --test config.test.mjs",
     "test:export": "node --test export.test.mjs",
     "test:views": "node --test views.test.mjs"
   },
