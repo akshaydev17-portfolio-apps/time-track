@@ -39,7 +39,9 @@ Time Track: multi-timer day tracker at akshayprabhakant.com/time-track (Cloudfla
   (preprod.akshayprabhakant.com/time-track, behind sign-in) and nowhere else. `deploy.yml`:
   the deploy itself, for one environment. `release.yml`: started by hand, promotes the commit
   pre-prod is running to the live site. The shared checks are the `portfolio-app` tool's
-  actions; `.github/scripts/smoke.py` is the smoke check.
+  actions. `.github/scripts/`: `smoke.py`, the smoke check; `access_check.py`, this repo's
+  own sign-in rules for the live host; `quiet_d1.py`, which runs the tool's database commands
+  and keeps every row count out of the public log.
 
 Setup, the Access split, pre-prod, releases and local development: [docs/deploy.md](docs/deploy.md).
 Decisions, with the options rejected: [docs/adr](docs/adr/README.md).

@@ -42,6 +42,9 @@ Facts that shaped the change:
 - Cloudflare's bot protection answers GitHub's runners with 403 on the live zone (site-themes
   records this in its deploy workflow), and neither Time Track Worker has a `workers.dev`
   address.
+- This repository is public, so the log of every workflow run is public. The tool's
+  `migrate` and `seed` print each table's row count, and a workflow cannot filter what an
+  action prints.
 - The twins were created on 2026-12-29 with the owner's standing approval (call 6 (a)), by
   `portfolio-app bootstrap --env preprod`: the database `time-track-preprod`, the GitHub
   environment `preprod` with the deploy token and the Access service token, and both
@@ -71,8 +74,9 @@ Facts that shaped the change:
 **The sign-in check before a deploy**
 
 9. The tool's `check-access` action for both hosts, and the repo's own `access_check.py`
-   deleted. *(chosen)*
-10. Keep `access_check.py` beside it for the one case the tool does not refuse.
+   deleted.
+10. The tool's `check-access` for both hosts, and `access_check.py` kept beside it for the
+    live host, because it refuses layouts the tool's check passes. *(chosen)*
 
 **Checking the deployment after it**
 
@@ -85,6 +89,13 @@ Facts that shaped the change:
 
 14. By hand, on the owner's word, for one commit. *(chosen; the owner, 2026-12-29)*
 15. Automatically when pre-prod is green (the design's first answer to call 5).
+
+**What the two database commands print in a public log**
+
+16. The tool's `migrate` and `seed` at the same version, run through a script of this repo
+    that prints no count. *(chosen)*
+17. The tool's `migrate` and `seed` actions as they are.
+18. Wait for a version of the tool that prints no count.
 
 ## Decision
 
@@ -107,10 +118,31 @@ site-wide route exists and no other app's route is named.
   (pre-prod). A manual run offers `preprod` only.
 - `release.yml`: started by hand with a commit; calls `deploy.yml` for `production`.
 
-The tool's actions are named at exactly `@v2.0.0` on every line. `.github/dependabot.yml` is
-the election atlas's: Dependabot checks the actions daily, proposes a new version of the tool
-at once and alone, and groups every other action's upgrade into one pull request after its
-3-day wait. An upgrade of the tool then goes through pre-prod and a release like any change.
+The tool's actions `check-env`, `check-access`, `release-gate` and `verify-deploy` are named
+at exactly `@v2.0.0` on every line. `.github/dependabot.yml` is the election atlas's:
+Dependabot checks the actions daily, proposes a new version of the tool at once and alone, and
+groups every other action's upgrade into one pull request after its 3-day wait. An upgrade of
+the tool then goes through pre-prod and a release like any change.
+
+**The two database commands and the public log.** `migrate` and `seed` are the same tool's,
+at the version those lines name, but not run as actions: `.github/scripts/quiet_d1.py` clones
+the tool at that tag, runs its command line (`action migrate`, `action seed`, the entry point
+the actions themselves call) and prints its lines through a filter:
+
+- after a copy of the live database: `counts match: yes`. The tool has compared every table
+  of the copy with the export, row count by row count. If they differ: `counts match: no`,
+  and the step fails;
+- after a migration: the names of the tables whose row count changed, and no count;
+- as the tool wrote them, the lines whose numbers are about the migration files and not the
+  rows (how many are applied or pending, which is being applied), and the Time Travel
+  bookmark, which is a point in the database's history to restore to;
+- every other line, an error for one, with each number shown as `#`.
+
+So a number from the tool reaches the log only in a line whose shape the script knows. The
+script reads the version from `deploy.yml` and refuses when the lines there name two versions
+or a moving tag, so Dependabot's upgrade moves the commands with the actions. Nothing else
+this change prints is a figure about the data: the smoke check prints statuses, and the two
+deploys print bundle sizes and binding names.
 
 **Which job touches which database.** `time-track` is the live database, `time-track-preprod`
 its twin.
@@ -120,7 +152,7 @@ its twin.
 | `ci.yml`, pull request | `test` | nothing: no token, no secret; tests use local SQLite | nothing |
 | `ci.yml`, manual run | `test` | nothing | nothing |
 | `ci.yml`, push to `main` | `test` | nothing | nothing |
-| `ci.yml`, push to `main` | `deploy-preprod` → `deploy.yml` `deploy` for `preprod` | **read only**, and only when a migration is pending: one `wrangler d1 export` | when a migration is pending: emptied, refilled from the export, then the migration applied. Otherwise read (the foreign-key check). Then served by the pre-prod API Worker |
+| `ci.yml`, push to `main` | `deploy-preprod` → `deploy.yml` `deploy` for `preprod` | **read only**, and only when a migration is pending: one `wrangler d1 export` | when a migration is pending: emptied, refilled from the export, then the migration applied. Otherwise read (the migrations table and the foreign-key check). Then served by the pre-prod API Worker |
 | `deploy.yml`, manual run (`preprod` is the only choice) | `deploy` | read only: one export, when `refresh` is ticked or a migration is pending | as above; with `refresh`, emptied and refilled first |
 | `release.yml`, manual run | `production` → `deploy.yml` `deploy` for `production` | **written**: the commit's pending migrations, after the Time Travel bookmark is printed; then served by the live API Worker | not written. The release gate reads the pre-prod Workers' versions, not the database |
 
@@ -146,13 +178,14 @@ times. The design's answer is followed as written:
 - After that the copy is made again before each new migration is rehearsed, and when a person
   runs `deploy.yml` by hand with `refresh` ticked. Never on a schedule, and not on a merge
   that carries no migration.
-- The copy is made on a GitHub runner and this repository's logs are public. The tool prints
-  table names and row counts and no row, keeps the dump outside the checkout, and deletes it in
-  the same step; when a command fails it prints wrangler's error reason and never a statement.
-  The row counts are public: anyone can read how many users and trackers there are.
-- No address is cleared and no row is removed from the copy (that was call 4 (b), which the
-  owner did not choose). There is no `preprod/after-seed.sql`: the tables hold no key, token or
-  address to send anything to, and the app sends no email.
+- The copy is made on a GitHub runner and this repository's logs are public. The tool keeps
+  the dump outside the checkout and deletes it in the same step, and prints no row; when a
+  command fails it prints wrangler's error reason and never a statement. The row counts it
+  would print are kept out of the log (above): the log says `counts match: yes` or `no`.
+- Stored addresses are kept exactly as copied, and no row is removed. In the approved design
+  "pinned to the owner" is about email the app sends, not about stored addresses (the task's
+  specification, confirmed on 2026-12-29). The one contact detail in the schema is
+  `users.email`. There is no `preprod/after-seed.sql`: the tables hold no key or token.
 - The copy is reached only through the pre-prod sign-in, which admits the same people as the
   live one, and each of them sees only their own rows, as on the live site.
 - Anything typed into pre-prod is lost at the next copy.
@@ -182,6 +215,24 @@ which on the first pre-prod deploy.
 The cost: no automatic check on pre-prod exercises anything a signed-in person does. That part
 is checked by a person signed in, in a browser, and by the local suites.
 
+**Nothing in Time Track reaches outside the system, from pre-prod or from live.** So nothing
+had to be switched off in pre-prod or pointed at the owner. The evidence:
+
+- Both configs, as wrangler 4.152.0 resolves them for the live Workers and for `env.preprod`:
+  no `send_email` binding, no cron (`env.preprod` states `"triggers": { "crons": [] }`, and the
+  live Workers have none), no queue, no variable, no secret, no key-value store, bucket or
+  Durable Object. The API Worker's one binding is its database. The frontend Worker's one
+  binding is `SHELL`, the site's own shell Worker (`site-shell-preprod` in pre-prod).
+- The API's code (`backend/time_track/`) makes no request of its own: its one handler is
+  `fetch` (`entry.py`), it has no `scheduled` handler, and nothing in it opens a connection.
+- The frontend Worker (`frontend/worker.js`) calls `env.SHELL.fetch`, `env.ASSETS.fetch` and,
+  for a path that is not Time Track's, `fetch(req)`: the same request passed on to the same
+  host.
+- The pages call the API on their own origin, and `/cdn-cgi/access/logout` on their own
+  origin to sign out.
+- `portfolio-app check-env` passes both configs: each pre-prod Worker "shares nothing with"
+  its live one.
+
 ## Rejected options and why
 
 - **2, one job per Worker.** Rejected by the implementer. The release gate reads the newest
@@ -199,9 +250,11 @@ is checked by a person signed in, in a browser, and by the local suites.
   design. The election atlas has one because its release never writes its database. Here it
   would be a second hand-started step whose order someone has to remember, the trap the design
   was written to remove.
-- **10, keeping `access_check.py`.** Rejected by the task's specification: the tool's actions
-  replace each repo's own copy, so the rule lives in one place. It costs one refusal; see
-  Consequences.
+- **9, deleting `access_check.py`.** The first specification of this task asked for it, so the
+  rule would live in one place. It was withdrawn on 2026-12-29, when the two checks had been
+  run side by side: the tool's check passes layouts this repo's check refuses (the table under
+  Consequences), and a change may not lose a refusal. It can go when the tool's check refuses
+  all of them.
 - **12, a smoke check of the live host from the release job.** Rejected by the implementer.
   A runner is answered 403 on the live zone, so the check could not tell a working page from a
   broken one, and a check that cannot fail for the right reason is worse than none.
@@ -209,6 +262,12 @@ is checked by a person signed in, in a browser, and by the local suites.
   put the API at an address outside Cloudflare Access.
 - **15, releasing automatically.** Rejected by the owner on 2026-12-29, in the words quoted
   above.
+- **17, the tool's `migrate` and `seed` actions as they are.** Rejected by the task's
+  specification on 2026-12-29: they print each table's row count into a public log.
+- **18, waiting for the tool.** Rejected by the implementer for this change: it would hold
+  time-track's pre-prod until another repository has changed. It is still the right home.
+  When the tool's two commands print no count, `quiet_d1.py` and its tests are deleted and the
+  two actions take their place.
 
 ## Where the design and the merged tool and repos disagree, and which was followed
 
@@ -223,7 +282,9 @@ repos were followed, except on the second point.
 | `deploy.yml` takes any `sha` when dispatched (5.4) | a manual run deploys pre-prod only, and only the commit it was started on | the repos |
 | the smoke check is skipped, and shown as skipped, without the service token (5.4) | the Guard refuses a pre-prod deploy without the token, so the check never silently does not run | the repos |
 | the smoke check runs in both environments (5.4) | site-themes requests nothing from the live zone from a runner | the repos; the release job says what it did not check |
-| `check-access --env production` checks what each `access_check.py` checked (5.4, 10.1) | it differs from this repo's script in two cases (below) | the tool |
+| `check-access --env production` checks what each `access_check.py` checked (5.4, 10.1) | it passes layouts this repo's script refuses (below) | both run; a release must pass both |
+| every shared step is one of the tool's actions (5.4, 12) | `migrate` and `seed` print row counts, and this repository's logs are public | the tool's two commands at the same version, through `quiet_d1.py` |
+| "email pinned to the owner" (call 4 (a)) | the tool pins nothing in the copy; that phrase is about email an app sends | stored addresses are kept as copied; Time Track sends none |
 | `check-env` reads the config files (5.3) | from `v2.0.0` it also requires that the GitHub environments `preprod` and `production` take jobs from `main` only | the tool |
 
 ## Consequences
@@ -234,16 +295,36 @@ repos were followed, except on the second point.
   the live data into `time-track-preprod`. It deploys nothing to the live site. The live Workers
   keep their current versions, which carry no commit tag, until the first release.
 - A red pre-prod blocks releases of this repository until it is fixed or reverted.
-- **One refusal is lost.** `access_check.py` refused a deploy when the public page was behind
-  sign-in (one Allow app over the whole prefix, which is what `portfolio-app bootstrap` makes
-  by default). The tool's check passes that layout: it requires only that a public path resolves
-  to some app. Nothing private is exposed by it; the signed-out demo would stop loading and no
-  deploy would say so. The fix belongs in the tool (a `--public-path` that must resolve to an
-  app with a Bypass policy) and is not part of this change.
-- **One layout is refused that was passed before.** The tool compares destinations as
-  Cloudflare returns them. `access_check.py` first removed `https://`, lower-cased the host and
-  dropped a trailing slash. A destination written `…/time-track/` is a different path to Access
-  and the tool refuses it. The live layout, as the account returns it today, passes both.
+- **No refusal is lost: a release must pass two sign-in checks.** The tool's
+  `check-access --env production` and this repo's `access_check.py` both run before a release
+  builds or changes anything. Both were run on the same layouts, the tool's with the inputs
+  `deploy.yml` gives it. They agree on the live layout and on every layout where a signed-in
+  path is plainly open. What `access_check.py` verifies and the tool's check at `v2.0.0` does
+  not:
+
+  | Layout | `access_check.py` | the tool | Why they differ, from the code |
+  | --- | --- | --- | --- |
+  | The public page, or its code, behind sign-in | refuses | passes | the script requires a public path to resolve to an app with a Bypass policy; the tool only that some app covers it |
+  | A second Bypass app on `https://HOST/time-track/api/*`, or with the host in upper case | refuses | passes | the script strips the scheme and lower-cases the host before every comparison; the tool compares a destination as written, so it does not see this one reaching `/time-track` |
+  | A second Bypass app on `HOST/*/api/*` or `HOST/*/workday` | refuses | passes | the script asks whether the pattern can match anything at or under `/time-track`; the tool tries two sample paths and a prefix |
+  | The Allow app holds exact paths only, no `/time-track/*` | refuses | passes | to the script an exact destination covers only itself; to the tool it also covers what is under it (its comment: seen on the live account, 2026-11-15) |
+  | Two apps on `/time-track/*`, the Allow app listed first, the second one Deny only | refuses | passes | the script judges every app tied as most specific; the tool the first it finds. Listed the other way round, or with a Bypass second, both refuse |
+  | The Allow app has no `type` | refuses | passes | the script counts only `self_hosted`; the tool takes a missing type for it |
+
+  Not every row is an exposure. The first keeps the demo reachable; the fifth is a lockout;
+  the fourth is the stricter of two readings of Cloudflare, and which one Cloudflare follows
+  was not tested here. The second and third are a Bypass that may reach a signed-in path;
+  whether Cloudflare's API ever returns a destination spelled that way was not established.
+  The tool is stricter in one place: it refuses the public app when its destinations are
+  written with `https://` or a trailing slash, which the script reads as the same paths.
+
+  What the tool would need before `access_check.py` can go: a public path must resolve to an
+  app with a Bypass policy; destinations normalised before every comparison; the reach test
+  asked of the pattern and not of sample paths; every app tied as most specific judged; one
+  stated reading of an exact destination; and an app with no type not counted as self-hosted.
+- **Two things here are this repo's own and are meant to go.** `access_check.py`, when the
+  tool's check refuses the layouts above. `quiet_d1.py`, when the tool's `migrate` and `seed`
+  print no count.
 - The signed-out public page cannot be looked at on pre-prod: everything there is behind
   sign-in. It is covered by `frontend/views.test.mjs` locally and by the live site.
 - The API's behaviour for a signed-in person is not checked by any machine on pre-prod (see
@@ -274,13 +355,15 @@ write to Cloudflare or GitHub:
   `time-track`. `wrangler deploy --dry-run --env preprod` lists `env.SHELL
   (site-shell-preprod)`; without `--env`, `site-shell`. `--tag` and `--message` are accepted
   through pywrangler. `ci.yml` repeats the four dry runs on every pull request.
-- **`.github/scripts/test_workflows.py`** (38 tests): the three files parsed, and the Guard run
+- **`.github/scripts/test_workflows.py`** (40 tests): the three files parsed, and the Guard run
   as bash with a runner's variables. It refuses `production` for every event but a manual
   dispatch, any ref but `main`, a short sha, a pre-prod deploy of another commit, a missing
   deploy secret and a pre-prod deploy without the service token. The rest hold the table above:
   who calls `deploy.yml` with what, which steps write a database and under which conditions,
   the order of the steps, the gate before any file of the commit runs, the deploy commands, the
-  tool's version on every line, and the Dependabot file.
+  tool's version on every line, the two database commands run through the filter at that same
+  version, both sign-in checks given the same paths before anything is built, and the
+  Dependabot file.
 - **`.github/scripts/test_smoke.py`** (30 tests): the smoke check against a stand-in host. It
   passes a sound deployment of each kind and fails on each thing broken: no token, a refused
   token, Cloudflare's own 403, a page not composed, a page composed by the wrong shell, a
@@ -288,16 +371,40 @@ write to Cloudflare or GitHub:
   API route that does not reach the API, a path outside the app served as the app. The token is
   sent to the base URL's host only, a redirect is never followed, pre-prod mode refuses any
   host but the pre-prod one, and no body is printed.
-- **Nine deliberate breaks**, one at a time, in a workflow file or in `smoke.py` (the Guard
-  letting a merge reach production, `migrate` taking its environment from an input, `seed`
-  not limited to pre-prod, `ci.yml` asking for production, a moving tag, a manual run offering
-  production, the smoke check accepting an API 200, the token sent to any host, the ribbon not
-  required): each failed at least one test.
+- **`.github/scripts/test_quiet_d1.py`** (19 tests): the filter on what the tool at `v2.0.0`
+  really printed (next item) and on lines of other shapes: no table count, row count or
+  before-and-after count comes out; a copy that is not the export says `counts match: no` and
+  fails the step even if the tool exited 0; a line of an unknown shape has its numbers hidden.
+  Run as a process against a stand-in for the tool's command line: the tool's exit code is the
+  step's, its error stream is filtered too, and the token is on no command line.
+- **The tool's own `migrate` and `seed`, run for real on this app's schema, locally.** The
+  tool's code at `v2.0.0` and wrangler 4.152.0, through `backend/wrangler.jsonc`, with every
+  `--remote` turned into `--local` and the tool's two Cloudflare API calls (a database's name
+  by its id, the bookmark) answered by the harness; made-up rows in every table. Seen: the
+  first pre-prod deploy (5 migrations pending, the twin filled from the export, nothing left
+  to apply, exit 0); a second deploy (nothing to do); a refresh; a new migration rehearsed on
+  a fresh copy and then applied to the stand-in for the live database; a migration that fails
+  (exit 1, the reason printed). The local export carried the migrations table. What the tool
+  printed in those runs is the text the filter's tests use.
+- **`.github/scripts/test_access_check.py`** (20 tests): this repo's sign-in rules against app
+  lists, six of them the layouts the tool's check passes.
+- **Twenty-three deliberate breaks**, one at a time, each failing at least one test. In a
+  workflow file or `smoke.py`: the Guard letting a merge reach production, `migrate` taking
+  its environment from an input, `seed` not limited to pre-prod, `ci.yml` asking for
+  production, a moving tag, a manual run offering production, the smoke check accepting an
+  API 200, the token sent to any host, the ribbon not required, `migrate` run as the action,
+  this repo's access check switched off or allowed to fail, two versions of the tool, the two
+  access checks given different paths. In `quiet_d1.py`: the copy's line, each table's count
+  or the before-and-after counts printed as the tool wrote them, numbers left in unknown
+  lines, a copy that is not the export not noticed or not failing the step, the tool's exit
+  code dropped. In `access_check.py`: a public page behind sign-in passed, the scheme not
+  stripped.
 - **The smoke check's live mode against the real live site**, signed out, GET requests only:
   all five checks passed. That is the live site as it is today, before this change.
-- **`access_check.py` and the tool's `check-access --env production` on the 14 layouts of this
-  repo's own fixtures**, with the inputs `deploy.yml` passes: 12 are judged the same, the live
-  layout among them; the two that differ are the two under Consequences.
+- **`access_check.py` and the tool's `check-access --env production`, side by side**, the
+  tool's with the inputs `deploy.yml` passes: on the 14 layouts of this repo's own fixtures 12
+  are judged the same, the live layout among them; on 15 more, written to find where the two
+  codes differ, 10 are judged differently. The table under Consequences is those.
 - The existing suites: `backend` pytest, and the frontend's library, Worker, export and views
   tests, unchanged and passing.
 
@@ -306,12 +413,14 @@ What none of that shows, and only the first real pre-prod deploy can:
 - That GitHub runs the files as written: the called workflow's permissions and environment
   secrets, the event name a called workflow sees, the `refresh` input, and the `check-env`
   action reading the two environments with a pull request's token.
-- The tool's `migrate` and `seed` against a remote D1 through a Python Worker's config. The old
-  deploy ran `wrangler d1 migrations apply` on this config with the same wrangler version, at
-  the top level; `--env preprod`, the export and the import of the copy were never run here.
-- That the remote export carries the migrations table, so the copy arrives at the live schema
-  level and nothing is left to apply. If it does not, `migrate` fails on the twin and the live
-  database is untouched.
+- The tool's `migrate` and `seed` against a remote D1. They ran here on local databases only.
+  How a remote import runs a file, and how long the live database is held by an export, were
+  not seen.
+- That the remote export carries the migrations table, as the local one did, so the copy
+  arrives at the live schema level and nothing is left to apply. If it does not, `migrate`
+  fails on the twin and the live database is untouched.
+- `quiet_d1.py` on a runner: the clone of the tool at its tag, and that the tool run this way
+  finds the deploy token in the job's environment as it does when run as an action.
 - `pywrangler deploy --env preprod` for real: the Worker created, its route attached on a
   hostname another Worker holds as a Custom Domain, and the API's route winning over the
   frontend's there as it does live.
@@ -325,7 +434,9 @@ What none of that shows, and only the first real pre-prod deploy can:
 And only the first release can show:
 
 - The gate passing for a real commit, and refusing one pre-prod is not running.
-- `check-access --env production` on the account's real answer.
+- `check-access --env production` and `access_check.py` on the account's real answer. The old
+  deploy ran `access_check.py` on every merge and it passed; the tool's check has not been
+  run on this account's live layout.
 - `migrate` on the live database (with nothing pending, the foreign-key check alone) and the
   first tagged versions of the live Workers.
 - The live smoke check from a machine outside GitHub's runners, after the release.

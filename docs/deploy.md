@@ -75,13 +75,15 @@ curl -sI https://akshayprabhakant.com/time-track/workday    # 302 to <team>.clou
 curl -sI https://akshayprabhakant.com/time-track/api/me     # 302 to <team>.cloudflareaccess.com
 ```
 
-A release checks this before it changes anything (`portfolio-app check-access --env production`,
-in `deploy.yml`): it refuses any Bypass application that reaches `/time-track` and holds
-anything beyond those two destinations, and any signed-in path that does not resolve to an
-application with an Allow policy and no Bypass. Adding a public page means editing the Access
-app and the `public-path` list of that step. One thing it does not refuse, which the repo's own
-check did until 2026-12-29: a public page that is behind sign-in
-([ADR 005](adr/005-pre-prod-and-release/005-pre-prod-and-release.md)).
+A release checks this before it builds or changes anything, twice, and must pass both:
+`.github/scripts/access_check.py`, this repo's own rules, and
+`portfolio-app check-access --env production`, the shared tool's. Each refuses any Bypass
+application that reaches `/time-track` and holds anything beyond those two destinations, and
+any signed-in path that does not resolve to an application with an Allow policy and no Bypass.
+The repo's own check also refuses a public page that is behind sign-in, and a few layouts the
+tool's check passes ([ADR 005](adr/005-pre-prod-and-release/005-pre-prod-and-release.md) lists
+them). Adding a public page means editing the Access app, `PUBLIC_DESTINATIONS` in
+`access_check.py` and the `public-path` list in `deploy.yml`; a test holds the two lists equal.
 
 **Pre-prod has no public page.** One Access application, `preprod (all apps)`, covers the whole
 of `preprod.akshayprabhakant.com` with the same allowed-email list, so `/time-track` asks for
@@ -148,9 +150,15 @@ replaces `time-track-preprod` with a copy of `time-track`, so the migration is r
 today's rows at the live schema level. The first pre-prod deploy does this too: the twin starts
 empty, so every migration is pending. Between migrations the copy is not refreshed; to refresh
 it, run `deploy.yml` by hand with `refresh` ticked. Anything typed into pre-prod is lost at the
-next copy. The copy passes through the GitHub runner and this repository's logs are public, so
-the step prints table names and row counts only, keeps the dump outside the checkout and
-deletes it.
+next copy. Stored addresses are copied as they are; Time Track sends no email and calls no
+other service, from either host. The copy passes through the GitHub runner, which keeps the
+dump outside the checkout and deletes it.
+
+**This repository's logs are public, so a deploy prints no figure about the data.** The copy
+and the migrations are the shared tool's `seed` and `migrate`, run through
+`.github/scripts/quiet_d1.py`: after a copy the log says `counts match: yes` (or `no`, and the
+step fails); after a migration it names the tables whose row count changed. To see the counts,
+run the same command against a local database on your own machine.
 
 A red pre-prod deploy is fixed or reverted before anything else merges: until a pre-prod deploy
 of a commit ends green, that commit cannot be released.
