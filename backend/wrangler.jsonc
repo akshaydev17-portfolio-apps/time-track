@@ -67,10 +67,9 @@
 				{
 					"binding": "DB",
 					"database_name": "time-track-preprod",
-					// Written by `portfolio-app bootstrap --env preprod --apply`, which
-					// creates the database. check-env and the deploy refuse the
-					// placeholder.
-					"database_id": "REPLACE_AFTER_d1_create",
+					// The id `portfolio-app bootstrap --env preprod --apply` printed when
+					// it created the database (2026-12-29). Not a secret.
+					"database_id": "15d32c36-1fc8-49a6-8833-6caf6193261b",
 					"migrations_dir": "migrations"
 				}
 			]
