@@ -3,14 +3,16 @@
 Run:
     python3 -B .github/scripts/test_quiet_d1.py -v
 
-The tool's lines below are what the portfolio-app tool at v2.0.0 really printed, recorded
+The tool's lines below are what the portfolio-app tool at v4.0.0 really printed, recorded
 on 2026-12-29 by running its `migrate` and `seed` over local D1 databases with this app's
-schema and made-up rows (docs/adr/005-pre-prod-and-release/005-pre-prod-and-release.md says
+schema, this repository's preprod/contact-columns.json and made-up rows (docs/adr/005-pre-prod-and-release/005-pre-prod-and-release.md says
 how). The last class runs quiet_d1.py as a process against a stand-in for the tool's
 command line, so the exit code, the environment handed on and the command line are the real
 ones; it needs `node` on the PATH, as the deploy job has.
 """
 
+import contextlib
+import io
 import os
 import re
 import subprocess
@@ -18,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quiet_d1  # noqa: E402
@@ -28,6 +31,7 @@ BOOKMARK = '  Time Travel bookmark before the migration (restore point): 0000008
 # The first pre-prod deploy: the twin is empty, so every migration is pending.
 FIRST_DEPLOY = '''"time-track-preprod": 5 migration(s) pending — refreshing it from prod first, so they run on today's data
 seeded "time-track-preprod" from a copy of prod: 9 table(s), 20 row(s); every table had the export's row count, 0 foreign-key violations
+  contact columns: users.email: placeholders verified: yes
   d1_migrations: 5
   history_days: 1
   history_values: 2
@@ -44,6 +48,7 @@ NOTHING_PENDING = '''"time-track": all 5 migration(s) are applied, 0 foreign-key
 production: 0 migration(s) applied'''
 
 REFRESH = '''seeded "time-track-preprod" from a copy of prod: 9 table(s), 20 row(s); every table had the export's row count, 0 foreign-key violations
+  contact columns: users.email: placeholders verified: yes
   d1_migrations: 5
   history_days: 1
   history_values: 2
@@ -53,6 +58,43 @@ REFRESH = '''seeded "time-track-preprod" from a copy of prod: 9 table(s), 20 row
   timers: 4
   trackers: 3
   users: 2'''
+
+# A pre-prod deploy that rehearses one new migration on a fresh copy.
+REHEARSAL = f'''"time-track-preprod": 1 migration(s) pending — refreshing it from prod first, so they run on today's data
+seeded "time-track-preprod" from a copy of prod: 9 table(s), 20 row(s); every table had the export's row count, 0 foreign-key violations
+  contact columns: users.email: placeholders verified: yes
+  d1_migrations: 5
+  history_days: 1
+  history_values: 2
+  open_day_timers: 1
+  open_days: 1
+  timer_adjustments: 1
+  timers: 4
+  trackers: 3
+  users: 2
+"time-track-preprod": applying 0006_lab.sql
+{BOOKMARK}
+  after the migration, contact columns: users.email: placeholders verified: yes
+  applied 1 migration(s); 0 foreign-key violations; rows per table, before → after:
+    d1_migrations: 5 → 6
+    lab_notes: (new) → 2
+    8 table(s) unchanged
+preprod: 1 migration(s) applied'''
+
+# A migration that writes somebody's address into users.email: the tool's last line, after the
+# copy and the bookmark. The twin had no table left afterwards.
+AN_ADDRESS_THAT_IS_NO_PLACEHOLDER = ('portfolio-app: contact columns: users.email: placeholders verified: no; '
+                                     '"time-track-preprod" was emptied again, so it holds no uncleared copy of prod')
+
+# Before anything is copied: the run was not given the owner's address, or was given something else.
+NO_OWNER_ADDRESS = ('portfolio-app: preprod/contact-columns.json declares contact columns, and the owner\'s address did not reach this run '
+                    '(PREPROD_OWNER_EMAIL is empty), so nothing says whose address stays: in a job that declares "environment: preprod", '
+                    'give the action the input "preprod-owner-email: ${{ secrets.PREPROD_OWNER_EMAIL }}" (bootstrap --env preprod --apply '
+                    'sets that secret); on the owner\'s machine it is read from the tool\'s config')
+NOT_AN_ADDRESS = 'portfolio-app: PREPROD_OWNER_EMAIL does not hold one email address (something@something, with no space); its value is not shown'
+NO_DECLARATION = ('portfolio-app: preprod/contact-columns.json does not exist, and this repo has a database that a seed copies from live '
+                  '("time-track"): declare each column that stores a person\'s email address, as { "time-track": [{ "table": "users", '
+                  '"column": "email", "id": "id" }] }, or an empty list for a database that stores none')
 
 # A release that applies one migration to the live database.
 RELEASE_WITH_A_MIGRATION = f'''"time-track": applying 0006_made_up_for_the_proof.sql
@@ -78,6 +120,9 @@ FOREIGN_KEYS = ('portfolio-app: "time-track" has 12 foreign-key violation(s) aft
                 'it was applied and is NOT rolled back — restore to the bookmark above, or fix forward')
 
 
+AFTER_A_REFRESH = ['"time-track-preprod": replaced by a copy of the live database', '  counts match: yes', '  foreign-key violations: none',
+                   '  contact columns: users.email: placeholders verified: yes']
+
 # A number: digits that do not end a word (the table d1_migrations has none).
 FIGURE = re.compile(r'(?<![A-Za-z])\d')
 
@@ -96,14 +141,57 @@ class WhatIsPrinted(unittest.TestCase):
             '"time-track-preprod": replaced by a copy of the live database',
             '  counts match: yes',
             '  foreign-key violations: none',
+            '  contact columns: users.email: placeholders verified: yes',
             '"time-track-preprod": prod already has every migration — nothing left to apply',
             'preprod: 0 migration(s) applied',
         ])
         self.assertIs(quiet.counts_match, True)
+        self.assertIs(quiet.placeholders, True)
 
-    def test_a_refresh_prints_three_lines(self):
+    def test_a_refresh_prints_four_lines(self):
         out, _ = printed(REFRESH)
-        self.assertEqual(out, ['"time-track-preprod": replaced by a copy of the live database', '  counts match: yes', '  foreign-key violations: none'])
+        self.assertEqual(out, AFTER_A_REFRESH)
+
+    def test_a_rehearsed_migration_says_the_placeholders_held_before_and_after_it(self):
+        out, quiet = printed(REHEARSAL)
+        self.assertEqual(out, [
+            '"time-track-preprod": 1 migration(s) pending — refreshing it from prod first, so they run on today\'s data',
+            *AFTER_A_REFRESH,
+            '"time-track-preprod": applying 0006_lab.sql',
+            BOOKMARK,
+            '  after the migration, contact columns: users.email: placeholders verified: yes',
+            '  applied; foreign-key violations: none',
+            '  row counts changed in: d1_migrations, lab_notes',
+            'preprod: 1 migration(s) applied',
+        ])
+        self.assertIs(quiet.placeholders, True)
+
+    def test_a_contact_line_is_printed_as_written_whatever_the_column_is_called(self):
+        # Names are the repository's own, so a digit in one is not a figure about the data.
+        for line in ('  contact columns: users2.email_1: placeholders verified: yes',
+                     '  contact columns: none declared for "time-track" in preprod/contact-columns.json',
+                     '  contact columns: invites.sent_to: prod does not have it yet; migrate replaces and proves it once the pending '
+                     'migration has added it'):
+            out, quiet = printed(REFRESH.splitlines()[0] + '\n' + line + '\n  users: 2')
+            self.assertEqual(out[3:], [line])
+            self.assertFalse(quiet.scrubbed)
+        out, _ = printed('  after the migration, contact columns: users2.email_1: placeholders verified: yes')
+        self.assertEqual(out, ['  after the migration, contact columns: users2.email_1: placeholders verified: yes'])
+
+    def test_an_address_that_is_no_placeholder_is_said_as_the_tool_said_it(self):
+        out, quiet = printed(AN_ADDRESS_THAT_IS_NO_PLACEHOLDER)
+        self.assertEqual(out, [AN_ADDRESS_THAT_IS_NO_PLACEHOLDER])
+        self.assertIs(quiet.placeholders, False)
+        # A yes for one column after a no for another does not turn it back.
+        out, quiet = printed(AN_ADDRESS_THAT_IS_NO_PLACEHOLDER + '\n' + REFRESH)
+        self.assertIs(quiet.placeholders, False)
+
+    def test_a_run_refused_before_any_copy_keeps_the_tools_reason(self):
+        for line in (NO_OWNER_ADDRESS, NOT_AN_ADDRESS, NO_DECLARATION):
+            out, quiet = printed(line)
+            self.assertEqual(out, [line])
+            self.assertIsNone(quiet.counts_match)
+            self.assertIsNone(quiet.placeholders)
 
     def test_nothing_pending_is_printed_as_the_tool_wrote_it(self):
         out, quiet = printed(NOTHING_PENDING)
@@ -146,11 +234,12 @@ class WhatIsKeptOut(unittest.TestCase):
             self.assertIsNone(FIGURE.search(line), line)
 
     def test_every_recorded_run(self):
-        for text in (FIRST_DEPLOY, NOTHING_PENDING, REFRESH, RELEASE_WITH_A_MIGRATION, A_MIGRATION_THAT_FAILS,
-                     A_COPY_THAT_IS_NOT_THE_EXPORT, A_COPY_WITH_TOO_FEW_TABLES, FOREIGN_KEYS):
+        for text in (FIRST_DEPLOY, NOTHING_PENDING, REFRESH, REHEARSAL, RELEASE_WITH_A_MIGRATION, A_MIGRATION_THAT_FAILS,
+                     A_COPY_THAT_IS_NOT_THE_EXPORT, A_COPY_WITH_TOO_FEW_TABLES, FOREIGN_KEYS, AN_ADDRESS_THAT_IS_NO_PLACEHOLDER,
+                     NO_OWNER_ADDRESS, NOT_AN_ADDRESS, NO_DECLARATION):
             out, _ = printed(text)
             self.assertNoFigure(out)
-            for count in ('20 row', '9 table', 'users: 2', '→ 4', '5 → 6', '12 foreign'):
+            for count in ('20 row', '9 table', 'users: 2', '→ 4', '→ 2', '5 → 6', '12 foreign'):
                 self.assertNotIn(count, '\n'.join(out))
 
     def test_a_copy_that_is_not_the_export_says_counts_match_no(self):
@@ -183,7 +272,13 @@ class WhatIsKeptOut(unittest.TestCase):
 
     def test_row_counts_after_a_copy_are_dropped_only_while_they_follow_it(self):
         out, _ = printed(REFRESH + '\nsomething else: 7\n  users: 2')
-        self.assertEqual(out[3:5], ['something else: #', '  users: #'])
+        self.assertEqual(out[4:6], ['something else: #', '  users: #'])
+
+    def test_row_counts_are_dropped_on_either_side_of_the_contact_lines(self):
+        seeded, contact, *rows = REFRESH.splitlines()
+        out, quiet = printed('\n'.join([seeded, rows[0], contact, *rows[1:]]))
+        self.assertEqual(out, AFTER_A_REFRESH)
+        self.assertFalse(quiet.scrubbed)
 
 
 class TheToolsVersion(unittest.TestCase):
@@ -207,25 +302,60 @@ class TheToolsVersion(unittest.TestCase):
                 quiet_d1.tool_version(self.workflow(text))
 
 
+class NoCopyByAnOlderTool(unittest.TestCase):
+    """Before v4.0.0 the tool's copy kept other people's addresses, so pre-prod refuses it."""
+
+    def started(self, argv, version):
+        ran = []
+        with mock.patch.object(quiet_d1, 'tool_version', return_value=version), \
+                mock.patch.object(quiet_d1, 'tool_checkout', side_effect=lambda v: ran.append(('checkout', v)) or Path('nowhere')), \
+                mock.patch.object(quiet_d1, 'run', side_effect=lambda *a, **k: ran.append(('run', a[:2])) or 0), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                return quiet_d1.main(argv), ran
+            except SystemExit as refused:
+                return str(refused), ran
+
+    def test_seed_and_the_pre_prod_migrate_refuse_it_before_anything_runs(self):
+        for version in ('v2.0.0', 'v3.0.0', 'v3.9.9'):
+            for argv in (['seed'], ['migrate', 'preprod']):
+                said, ran = self.started(argv, version)
+                self.assertIn(f'the tool at {version}', said)
+                self.assertIn('v4.0.0', said)
+                self.assertEqual(ran, [])
+
+    def test_from_v4_0_0_on_they_run(self):
+        for version in ('v4.0.0', 'v4.0.1', 'v5.2.0', 'v10.0.0'):
+            for argv, started in ((['seed'], ('seed', 'preprod')), (['migrate', 'preprod'], ('migrate', 'preprod'))):
+                code, ran = self.started(argv, version)
+                self.assertEqual(code, 0)
+                self.assertEqual(ran, [('checkout', version), ('run', started)])
+
+    def test_the_live_migration_copies_nothing_so_it_is_not_held_to_it(self):
+        code, ran = self.started(['migrate', 'production'], 'v3.0.0')
+        self.assertEqual((code, ran[-1]), (0, ('run', ('migrate', 'production'))))
+
+
 STAND_IN = r'''
 // Stands in for the tool's command line: says what it was run with, prints the lines it is
 // told to on both streams, and exits as told.
 const lines = JSON.parse(process.env.STAND_IN_LINES);
 console.log(`argv ${JSON.stringify(process.argv.slice(2))} env ${process.env.INPUT_ENV} clone ${process.env.INPUT_CLONE === process.env.EXPECTED_CLONE}`);
+if (process.env.SAY_OWNER) console.log(`owner address handed on: ${process.env.PREPROD_OWNER_EMAIL === process.env.EXPECTED_OWNER}`);
 for (const [stream, line] of lines) (stream === "err" ? console.error : console.log)(line);
 process.exitCode = Number(process.env.STAND_IN_EXIT);
 '''
 
 
 class AsAProcess(unittest.TestCase):
-    def run_it(self, args, lines=(), code=0):
+    def run_it(self, args, lines=(), code=0, more=None):
         import json
         tool = Path(tempfile.mkdtemp())
         cli = tool / quiet_d1.TOOL_CLI
         cli.parent.mkdir(parents=True)
         cli.write_text(STAND_IN, encoding='utf-8')
         env = {**os.environ, 'PORTFOLIO_APP_TOOL': str(tool), 'STAND_IN_LINES': json.dumps(list(lines)), 'STAND_IN_EXIT': str(code),
-               'EXPECTED_CLONE': str(quiet_d1.REPO), 'CLOUDFLARE_API_TOKEN': 'the-token', 'CLOUDFLARE_ACCOUNT_ID': 'the-account'}
+               'EXPECTED_CLONE': str(quiet_d1.REPO), 'CLOUDFLARE_API_TOKEN': 'the-token', 'CLOUDFLARE_ACCOUNT_ID': 'the-account', **(more or {})}
         done = subprocess.run([sys.executable, '-B', str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
         return done.returncode, done.stdout.splitlines(), done.stderr
 
@@ -240,8 +370,7 @@ class AsAProcess(unittest.TestCase):
     def test_seed_is_pre_prod_only(self):
         code, out, _ = self.run_it(['seed'], [('out', line) for line in REFRESH.splitlines()])
         self.assertEqual(code, 0)
-        self.assertEqual(out[1:], ['argv ["action","seed"] env preprod clone true', '"time-track-preprod": replaced by a copy of the live database',
-                                   '  counts match: yes', '  foreign-key violations: none'])
+        self.assertEqual(out[1:], ['argv ["action","seed"] env preprod clone true', *AFTER_A_REFRESH])
         for args in (['seed', 'production'], ['seed', 'preprod'], ['migrate'], ['migrate', 'staging'], ['migrate', 'preprod', 'x'], []):
             code, out, err = self.run_it(args)
             self.assertNotEqual(code, 0, args)
@@ -260,6 +389,27 @@ class AsAProcess(unittest.TestCase):
         self.assertEqual(err, '')
         self.assertIn('counts match: no', out)
         self.assertIsNone(FIGURE.search('\n'.join(out[2:])), out)
+
+    def test_the_owners_address_reaches_the_tool_from_the_environment_and_is_not_printed(self):
+        owner = 'the-owner@example.test'
+        for args in (['seed'], ['migrate', 'preprod']):
+            code, out, err = self.run_it(args, [('out', line) for line in REFRESH.splitlines()],
+                                         more={'PREPROD_OWNER_EMAIL': owner, 'EXPECTED_OWNER': owner, 'SAY_OWNER': '1'})
+            self.assertEqual(code, 0)
+            self.assertEqual(out[2], 'owner address handed on: true')
+            self.assertNotIn(owner, '\n'.join(out) + err)
+
+    def test_a_refusal_for_want_of_the_owners_address_fails_the_step(self):
+        code, out, _ = self.run_it(['migrate', 'preprod'], [('err', NO_OWNER_ADDRESS)], code=1)
+        self.assertEqual(code, 1)
+        self.assertEqual(out[2:], [NO_OWNER_ADDRESS])
+
+    def test_placeholders_not_verified_fail_the_step_even_if_the_tool_exits_0(self):
+        for exit_code in (0, 1):
+            code, out, _ = self.run_it(['migrate', 'preprod'], [('err', AN_ADDRESS_THAT_IS_NO_PLACEHOLDER)], code=exit_code)
+            self.assertEqual(code, 1)
+            self.assertEqual(out[2], AN_ADDRESS_THAT_IS_NO_PLACEHOLDER)
+            self.assertTrue(out[3].startswith('::error title=An address in the copy is not a placeholder::'))
 
     def test_counts_that_do_not_match_fail_the_step_even_if_the_tool_exits_0(self):
         code, out, _ = self.run_it(['seed'], [('out', A_COPY_THAT_IS_NOT_THE_EXPORT)], code=0)

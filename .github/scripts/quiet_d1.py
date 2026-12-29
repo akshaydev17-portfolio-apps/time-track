@@ -17,17 +17,26 @@ What is printed:
     export and found the same number of rows), or `counts match: no`, and the step fails;
   * after a migration: the names of the tables whose row count changed, never a count;
   * the lines that carry no figure about the data, as the tool wrote them: which migration
-    files are applied or pending, and the Time Travel bookmark to restore to;
+    files are applied or pending, the Time Travel bookmark to restore to, and one yes line
+    for each column of preprod/contact-columns.json (`contact columns: users.email:
+    placeholders verified: yes`: in the copy, every stored address but the owner's is a
+    placeholder);
   * every other line, such as an error, with each number shown as `#` (the digits that
     end a word, as in `d1`, are left).
 
 So a number from the tool reaches the log only in a line this script knows the shape of.
 The exit code is the tool's.
 
+A copy is made only by the tool from v4.0.0 on: before that version it left other people's
+stored email addresses in the copy as they were. So `seed` and `migrate preprod` refuse an
+older version before anything runs. The owner's address, the one a copy keeps, reaches the
+tool as PREPROD_OWNER_EMAIL from this script's environment, like the two credentials; the
+tool never prints it, and neither does this script.
+
 The tool is found in PORTFOLIO_APP_TOOL when that names a checkout of it; otherwise it is
 cloned into RUNNER_TEMP. The deploy token and account id are read by the tool from
 CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; this script passes its environment on and
-puts neither on a command line.
+puts none of the three on a command line.
 """
 import os
 import re
@@ -41,6 +50,8 @@ DEPLOY_WORKFLOW = REPO / '.github' / 'workflows' / 'deploy.yml'
 TOOL_REPO = 'akshaydev17-portfolio-apps/my-skills-package'
 TOOL_CLI = 'packages/portfolio-app/skills/portfolio-app/scripts/portfolio-app.mjs'
 ENVIRONMENTS = ('preprod', 'production')
+# The first version of the tool that replaces other people's addresses in a copy, and proves it.
+COPIES_FROM = (4, 0, 0)
 SCRUBBED = 'Each number in a line this step does not know the shape of is shown as #: this log is public.'
 
 DB = r'"(?P<db>[^"]+)"'
@@ -50,6 +61,16 @@ TABLE_ROWS = re.compile(r'  \S.*: \d+')
 APPLIED = re.compile(r'  applied \d+ migration\(s\); 0 foreign-key violations; rows per table, before → after:')
 CHANGED = re.compile(r'    (?P<table>\S.*): (?:\d+|\(new\)) → (?:\d+|\(dropped\))')
 UNCHANGED = re.compile(r'    \d+ table\(s\) unchanged')
+# A column of preprod/contact-columns.json, as the tool names it: `users.email`. The names are
+# this repository's own.
+COLUMNS = r'[^:]+'
+# After a copy, between the tool's line about it and its row counts.
+CONTACTS = [re.compile(pattern) for pattern in (
+    rf'  contact columns: {COLUMNS}: placeholders verified: yes',
+    rf'  contact columns: none declared for {DB} in preprod/contact-columns\.json',
+    rf'  contact columns: {COLUMNS}: prod does not have it yet; migrate replaces and proves it once the pending migration has added it',
+)]
+PLACEHOLDERS_NO = re.compile(r'contact columns: .*: placeholders verified: no')
 NOT_THE_EXPORT = re.compile(rf'the copy in {DB} (?:is not the export|has \d+ table\(s\), the export has \d+)')
 # Lines whose numbers say nothing about the rows: how many migration files there are, which
 # ones, and a point in the database's history to restore to.
@@ -59,6 +80,7 @@ AS_WRITTEN = [re.compile(pattern) for pattern in (
     rf'{DB}: prod already has every migration — nothing left to apply',
     rf'{DB}: applying [\w.-]+\.sql(?:, [\w.-]+\.sql)*',
     r'  Time Travel bookmark before the migration \(restore point\): [0-9a-f]+(?:-[0-9a-f]+)*',
+    rf'  after the migration, contact columns: {COLUMNS}: placeholders verified: yes',
     r'(?:preprod|production): \d+ migration\(s\) applied',
 )]
 # A number, but not the digits that end a word such as `d1`.
@@ -66,16 +88,25 @@ NUMBER = re.compile(r'(?<![A-Za-z])\d[\d.,_]*')
 
 
 class Quiet:
-    """Turns the tool's lines into the lines to print. `counts_match` is None until a copy was judged."""
+    """Turns the tool's lines into the lines to print.
+
+    `counts_match` is None until a copy was judged; `placeholders` is None until the tool
+    said yes or no about a contact column, and False from the first no.
+    """
 
     def __init__(self):
         self.counts_match = None
+        self.placeholders = None
         self.scrubbed = False
         self._in_rows = False
         self._changed = None
 
     def feed(self, line):
         if self._in_rows:
+            if any(shape.fullmatch(line) for shape in CONTACTS):
+                if 'verified: yes' in line:
+                    self.placeholders = self.placeholders is not False
+                return [line]
             if TABLE_ROWS.fullmatch(line):
                 return []
             self._in_rows = False
@@ -99,6 +130,8 @@ class Quiet:
         if any(shape.fullmatch(line) for shape in AS_WRITTEN):
             return [line]
         out = [self._scrub(line)]
+        if PLACEHOLDERS_NO.search(line):
+            self.placeholders = False
         if NOT_THE_EXPORT.search(line):
             self.counts_match = False
             out.append('counts match: no')
@@ -120,7 +153,7 @@ class Quiet:
 
 
 def tool_version(workflow=DEPLOY_WORKFLOW):
-    """The one version the deploy workflow names for the tool's actions (`v2.0.0`)."""
+    """The one version the deploy workflow names for the tool's actions, such as `v4.0.0`."""
     versions = set(re.findall(rf'^\s*(?:- )?uses: {re.escape(TOOL_REPO)}/actions/[a-z-]+@(\S+)\s*$', Path(workflow).read_text(encoding='utf-8'), re.M))
     if len(versions) != 1:
         raise SystemExit(f'{Path(workflow).name} must name one version of the tool for all its actions; it names {sorted(versions) or "none"}.')
@@ -159,6 +192,10 @@ def run(command, environment, tool, clone=REPO, out=print):
     if quiet.counts_match is False:
         out('::error title=The copy is not the export::counts match: no. The pre-prod database was not left holding it.')
         return tool_run.returncode or 1
+    if quiet.placeholders is False:
+        out("::error title=An address in the copy is not a placeholder::placeholders verified: no. The tool's line above says "
+            'what became of the pre-prod database.')
+        return tool_run.returncode or 1
     return tool_run.returncode
 
 
@@ -170,6 +207,9 @@ def main(argv):
     else:
         raise SystemExit('usage: quiet_d1.py migrate preprod|production\n       quiet_d1.py seed')
     version = tool_version()
+    if environment == 'preprod' and tuple(int(part) for part in version[1:].split('.')) < COPIES_FROM:
+        raise SystemExit(f'Refusing {command} in pre-prod with the tool at {version}: before v{".".join(map(str, COPIES_FROM))} a copy of the '
+                         "live database keeps other people's stored email addresses as they are.")
     print(f'portfolio-app {command} ({environment}), the tool at {version}', flush=True)
     return run(command, environment, tool_checkout(version), out=lambda line: print(line, flush=True))
 

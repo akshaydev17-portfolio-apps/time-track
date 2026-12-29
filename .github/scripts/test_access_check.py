@@ -102,8 +102,8 @@ class Refuses(unittest.TestCase):
 class RefusesWhatTheToolsCheckPasses(unittest.TestCase):
     """Why this check stays beside the portfolio-app tool's `check-access --env production`.
 
-    Each layout here is refused by this check and passed by the tool's at v2.0.0, with the
-    inputs deploy.yml gives it (both were run on these layouts on 2026-12-29;
+    Each layout here is refused by this check and passed by the tool's at v4.0.0, which is the
+    same file as at v2.0.0, with the inputs deploy.yml gives it (both were run on these layouts on 2026-12-29;
     docs/adr/005-pre-prod-and-release/005-pre-prod-and-release.md has the table).
     """
 

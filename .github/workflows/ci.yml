@@ -44,9 +44,11 @@ jobs:
       # so a pull request is refused here, before anything can deploy, if env.preprod of
       # either Worker config could touch a live resource. The check reads the two files
       # and, with the job's own token, how the GitHub environments preprod and production
-      # are restricted (each must take jobs from main only). It needs no Cloudflare token.
+      # are restricted (each must take jobs from main only). It also refuses a repository
+      # with a database and no entry for it in preprod/contact-columns.json, which says
+      # which columns hold a person's email address. It needs no Cloudflare token.
       - name: The pre-prod environment shares nothing with the live Workers (portfolio-app check-env)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v2.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v4.0.0
         with:
           domain: akshayprabhakant.com
 

@@ -20,10 +20,12 @@ does on GitHub and Cloudflare, only a real run shows
 """
 
 import itertools
+import json
 import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -54,10 +56,19 @@ SEED = 'python3 .github/scripts/quiet_d1.py seed'
 MIGRATE = {'preprod': 'python3 .github/scripts/quiet_d1.py migrate preprod', 'production': 'python3 .github/scripts/quiet_d1.py migrate production'}
 DATABASE_COMMANDS = (SEED, *MIGRATE.values())
 OWN_ACCESS_CHECK = 'python3 .github/scripts/access_check.py'
+# The owner's address: the one a pre-prod copy keeps. A secret of the `preprod` environment.
+OWNER_ADDRESS = 'PREPROD_OWNER_EMAIL'
+COPYING_COMMANDS = (SEED, MIGRATE['preprod'])
 
 
 def workflow(name):
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding='utf-8'))
+
+
+def jsonc(path):
+    """A JSON file with comments, parsed."""
+    text = (REPO / path).read_text(encoding='utf-8')
+    return json.loads(re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', lambda found: found.group(0) if found.group(0).startswith('"') else '', text, flags=re.S))
 
 
 def triggers(name):
@@ -180,12 +191,19 @@ class TheTool(unittest.TestCase):
         # Not `migrate` and not `seed`: an action's output cannot be filtered, and theirs holds row counts.
         self.assertEqual(used, {'check-env', 'check-access', 'release-gate', 'verify-deploy'})
 
+    def test_it_is_a_version_that_replaces_other_peoples_addresses_in_a_copy(self):
+        # Any later version passes, so Dependabot's upgrade does; an earlier one copies the addresses as they are.
+        version = tuple(int(part) for part in quiet_d1.tool_version()[1:].split('.'))
+        self.assertEqual(quiet_d1.COPIES_FROM, (4, 0, 0))
+        self.assertGreaterEqual(version, quiet_d1.COPIES_FROM)
+
     def test_its_two_database_commands_run_through_the_filter(self):
         self.assertEqual([step['run'].strip() for step in deploy_steps() if names(step, QUIET_D1)], list(DATABASE_COMMANDS))
         for command in DATABASE_COMMANDS:
             (step,) = running(command)
             # The deploy token reaches the tool from the job's environment, as for every step, never from a command line.
-            self.assertNotIn('env', step)
+            # The two steps that may copy the live database are handed one thing more (TheCopy).
+            self.assertEqual(sorted(step.get('env', {})), [OWNER_ADDRESS] if command in COPYING_COMMANDS else [])
             self.assertNotIn('with', step)
         self.assertEqual(jobs('deploy.yml')['deploy']['env']['CLOUDFLARE_API_TOKEN'], '${{ secrets.CLOUDFLARE_API_TOKEN }}')
         self.assertEqual(jobs('deploy.yml')['deploy']['env']['CLOUDFLARE_ACCOUNT_ID'], '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}')
@@ -378,6 +396,75 @@ class TheDatabases(unittest.TestCase):
     def test_migrations_and_the_copy_come_before_the_workers_that_need_them(self):
         order = [index_of(named(n)) for n in ('copy of the live one', 'pre-prod database (preprod)', 'live database (production)', 'Deploy the API Worker')]
         self.assertEqual(order, sorted(order))
+
+
+class TheCopy(unittest.TestCase):
+    """A pre-prod copy of the live database holds nobody's stored email address but the owner's."""
+
+    DECLARATION = 'preprod/contact-columns.json'
+
+    def schema(self):
+        """Each table of the database after every migration, with its columns as (name, is the primary key alone)."""
+        database = sqlite3.connect(':memory:')
+        self.addCleanup(database.close)
+        for migration in sorted((REPO / 'backend' / 'migrations').glob('*.sql')):
+            database.executescript(migration.read_text(encoding='utf-8'))
+        tables = [name for (name,) in database.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+        self.assertIn('users', tables)
+        out = {}
+        for table in tables:
+            columns = database.execute(f'PRAGMA table_info("{table}")').fetchall()
+            keys = [column[1] for column in columns if column[5]]
+            out[table] = {column[1]: keys == [column[1]] for column in columns}
+        return out
+
+    def test_the_live_database_has_its_entry_and_it_names_users_email_by_the_rows_key(self):
+        config = jsonc('backend/wrangler.jsonc')
+        (live,), (twin,) = config['d1_databases'], config['env']['preprod']['d1_databases']
+        self.assertEqual((live['database_name'], twin['database_name']), ('time-track', 'time-track-preprod'))
+        # Keyed by the live database's name: that is what a copy is made from.
+        self.assertEqual(jsonc(self.DECLARATION), {live['database_name']: [{'table': 'users', 'column': 'email', 'id': 'id'}]})
+
+    def test_every_declared_column_exists_and_its_placeholder_is_built_from_the_rows_only_key(self):
+        schema = self.schema()
+        for entries in jsonc(self.DECLARATION).values():
+            for entry in entries:
+                self.assertIn(entry['column'], schema[entry['table']], entry)
+                # The table's one primary-key column: unique, so `user-<id>@preprod.invalid` is too, and users.email stays UNIQUE.
+                self.assertIs(schema[entry['table']][entry['id']], True, entry)
+
+    def test_every_column_a_migration_names_after_mail_or_an_address_is_declared(self):
+        # By name only: a column that stores an address under another name is not seen here, and is the author's to declare.
+        declared = {(entry['table'], entry['column']) for entries in jsonc(self.DECLARATION).values() for entry in entries}
+        named_so = {(table, column) for table, columns in self.schema().items() for column in columns if re.search(r'mail|address|contact', column, re.I)}
+        self.assertEqual(named_so, {('users', 'email')})
+        self.assertLessEqual(named_so, declared)
+
+    def test_the_owners_address_is_handed_to_the_two_steps_that_may_copy_and_to_nothing_else(self):
+        holders = []
+        for name in ALL:
+            self.assertNotIn(OWNER_ADDRESS, str(workflow(name).get('env', {})), name)
+            for job_name, job in jobs(name).items():
+                self.assertNotIn(OWNER_ADDRESS, str({key: value for key, value in job.items() if key != 'steps'}), f'{name}: {job_name}')
+                holders += [(name, step) for step in job.get('steps', []) if any(OWNER_ADDRESS in text for text in strings(step))]
+        self.assertEqual([(name, step['run'].strip()) for name, step in holders], [('deploy.yml', command) for command in COPYING_COMMANDS])
+        for _, step in holders:
+            # As an environment variable, which is what the tool's `preprod-owner-email` input sets; never on a command line.
+            self.assertEqual(step['env'], {OWNER_ADDRESS: '${{ secrets.PREPROD_OWNER_EMAIL }}'})
+            self.assertNotIn(OWNER_ADDRESS, step['run'])
+            self.assertIn(PREPROD_ONLY, step['if'])
+
+    def test_the_live_migration_is_not_given_it(self):
+        (production,) = running(MIGRATE['production'])
+        self.assertNotIn('env', production)
+
+    def test_check_env_reads_the_declaration_in_every_run_of_the_tests_and_before_every_deploy(self):
+        # From v4.0.0 on the tool's check-env refuses a repo with a database and no entry for it.
+        (in_ci,) = [step for step in jobs('ci.yml')['test']['steps'] if tool_action(step) == 'check-env']
+        self.assertEqual(in_ci['with'].get('clone', '.'), '.')
+        before = index_of(lambda step: tool_action(step) == 'check-env')
+        for command in COPYING_COMMANDS:
+            self.assertLess(before, index_of(lambda step, command=command: step.get('run', '').strip() == command))
 
 
 class TheDeploy(unittest.TestCase):
