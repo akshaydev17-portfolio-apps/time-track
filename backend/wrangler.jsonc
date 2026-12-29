@@ -37,5 +37,43 @@
 				"email": "you@example.com"
 			}
 		}
+	},
+	"env": {
+		// The pre-prod twin: Worker time-track-backend-preprod (wrangler appends the
+		// environment's name), deployed with `--env preprod`. It answers only at
+		// preprod.akshayprabhakant.com/time-track/api/*, behind the one Cloudflare Access
+		// app that covers that whole hostname, and reads and writes only the database
+		// time-track-preprod.
+		//
+		// Wrangler copies routes, workers_dev, preview_urls and triggers from the top
+		// level into an environment that does not state them, and copies no binding. So
+		// each is stated here; `portfolio-app check-env` (ci.yml, deploy.yml) refuses this
+		// file if one goes missing, if the database is not the live name plus `-preprod`,
+		// or if its id is the live one.
+		"preprod": {
+			"workers_dev": false,
+			"preview_urls": false,
+			"routes": [
+				{
+					"pattern": "preprod.akshayprabhakant.com/time-track/api/*",
+					"zone_name": "akshayprabhakant.com"
+				}
+			],
+			// The Worker has no cron; stated so none is ever inherited.
+			"triggers": {
+				"crons": []
+			},
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "time-track-preprod",
+					// Written by `portfolio-app bootstrap --env preprod --apply`, which
+					// creates the database. check-env and the deploy refuse the
+					// placeholder.
+					"database_id": "REPLACE_AFTER_d1_create",
+					"migrations_dir": "migrations"
+				}
+			]
+		}
 	}
 }
