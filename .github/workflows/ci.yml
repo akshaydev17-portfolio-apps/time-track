@@ -56,9 +56,11 @@ jobs:
 
       # The deploy's own helpers: the smoke check against a stand-in deployment (it must
       # fail on each thing broken, and never send the sign-in gate's service token to
-      # another host), and what the three workflows may and may not do to each database
-      # and to the live Workers (the Guard step is run as a runner would run it).
-      - name: Deploy helper tests (smoke check, the workflows' rules)
+      # another host); this repo's sign-in rules for the live host against app lists; the
+      # filter that keeps every row count out of this public log; and what the three
+      # workflows may and may not do to each database and to the live Workers (the Guard
+      # step is run as a runner would run it).
+      - name: Deploy helper tests (smoke check, access rules, quiet logs, the workflows' rules)
         working-directory: backend
         run: uv run python -B -m unittest discover -s ../.github/scripts -p 'test_*.py' -v
 

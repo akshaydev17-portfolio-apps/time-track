@@ -43,17 +43,19 @@ name: Deploy
 #  3. check-env: refuses a config whose pre-prod environment could touch a live resource
 #     (wrangler copies the live routes into an environment that does not state its own),
 #     and a repo whose GitHub environments take jobs from any branch but main.
-#  4. check-access, through the Cloudflare API, before anything is built or deployed.
-#     preprod: one Access app guards the whole pre-prod hostname with the sign-in policy
-#     and has no Bypass. production: the trackers pages and the API ask for sign-in, and a
-#     Bypass app that reaches /time-track holds only the public page and its code.
+#  4. The sign-in checks, through the Cloudflare API, before anything is built or deployed.
+#     preprod: the tool's check-access: one Access app guards the whole pre-prod hostname
+#     with the sign-in policy and has no Bypass. production: the trackers pages and the
+#     API ask for sign-in, and a Bypass app that reaches /time-track holds only the public
+#     page and its code; checked twice, by the tool's check-access and by this repo's own
+#     .github/scripts/access_check.py, which refuses layouts the tool's check passes.
 #  5. The frontend is built (the Next.js static export), so a build that fails stops the
 #     run before any database or Worker is changed.
 #  6. preprod only, and only on a manual run with `refresh`: seed replaces
 #     time-track-preprod with a copy of the live database.
 #  7. migrate: applies the migrations this environment's database does not have yet: the
-#     restore point, the migration, D1's foreign-key check and each table's rows before
-#     and after. In preprod a pending migration is first given a fresh copy of the live
+#     restore point, the migration, D1's foreign-key check and which tables' row counts
+#     changed. In preprod a pending migration is first given a fresh copy of the live
 #     database to run on.
 #  8. The API Worker: pywrangler deploy, with the commit as the version's tag and message.
 #  9. The frontend Worker: wrangler deploy, tagged the same.
@@ -67,9 +69,15 @@ name: Deploy
 # and the release gate reads the newest preprod record of a commit. With one job that
 # record ends in success only when both Workers are deployed, confirmed and smoke-checked.
 #
-# Steps 2, 3, 4, 6, 7 and 10 are the portfolio-app tool's actions
+# Steps 2, 3, 4 and 10 are the portfolio-app tool's actions
 # (akshaydev17-portfolio-apps/my-skills-package), the same for every app, each at the same
 # exact version. Dependabot proposes a newer one (.github/dependabot.yml).
+#
+# Steps 6 and 7 are the same tool's `seed` and `migrate` at that same version, run through
+# .github/scripts/quiet_d1.py and not as actions. This repository is public, so this log is
+# too, and those two commands print each table's row count; a workflow cannot filter what
+# an action prints. The script prints `counts match: yes` or `counts match: no` for a copy,
+# table names for a migration, and no count.
 #
 # The workflow file that runs is main's; the code it builds and deploys is the commit's.
 # For pre-prod the two are the same commit. A release of an older commit runs today's
@@ -248,6 +256,15 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      # The same question, asked by this repo's own rules, which refuse layouts the tool's
+      # check passes: a public page behind sign-in, a Bypass destination written with
+      # `https://` or with a wildcard in the middle, and two apps on one destination
+      # (docs/adr/005-pre-prod-and-release/005-pre-prod-and-release.md lists them). Both
+      # must pass. It reads the Access apps with the deploy token and changes nothing.
+      - name: Refuse to deploy unless Cloudflare Access guards Time Track, by this repo's own rules (production)
+        if: inputs.environment == 'production'
+        run: python3 .github/scripts/access_check.py
+
       # Before any database or Worker is changed, so a build that fails changes nothing.
       # `npm ci` also installs the wrangler pinned in frontend/package.json, which deploys
       # the frontend Worker below. Empty NEXT_PUBLIC_API_BASE: same-origin
@@ -261,15 +278,12 @@ jobs:
           npm run build
           npm run test:export
 
-      # Pre-prod only, and only when a person asked for it on a manual run. The action
-      # takes no environment: it reads the live database (one export), writes only its
-      # twin, and prints table names and row counts, never a row.
+      # Pre-prod only, and only when a person asked for it on a manual run. `seed` takes no
+      # environment: it reads the live database (one export) and writes only its twin.
+      # quiet_d1.py runs the tool's command and keeps every count out of this public log.
       - name: Replace the pre-prod database with a copy of the live one (preprod, on request)
         if: inputs.environment == 'preprod' && inputs.refresh
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/seed@v2.0.0
-        with:
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 .github/scripts/quiet_d1.py seed
 
       # Two steps, each with its environment written out, so neither can be handed the
       # other's database by an input. Migrations before the deploy: the new Worker may
@@ -279,21 +293,13 @@ jobs:
       # rehearsed on today's data at the live schema level.
       - name: Apply pending migrations to the pre-prod database (preprod)
         if: inputs.environment == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v2.0.0
-        with:
-          env: preprod
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 .github/scripts/quiet_d1.py migrate preprod
 
       # production: writes time-track, the live database. The only step of any workflow
       # that does, and it runs only in a release, after the Guard and the release gate.
       - name: Apply pending migrations to the live database (production)
         if: inputs.environment == 'production' && github.event_name == 'workflow_dispatch'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/migrate@v2.0.0
-        with:
-          env: production
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 .github/scripts/quiet_d1.py migrate production
 
       # `uv sync` resolves the dev group, which is what provides pywrangler.
       - name: Backend — sync the dev environment
