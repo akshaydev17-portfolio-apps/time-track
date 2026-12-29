@@ -42,6 +42,9 @@ Time Track: multi-timer day tracker at akshayprabhakant.com/time-track (Cloudfla
   actions. `.github/scripts/`: `smoke.py`, the smoke check; `access_check.py`, this repo's
   own sign-in rules for the live host; `quiet_d1.py`, which runs the tool's database commands
   and keeps every row count out of the public log.
+- `preprod/contact-columns.json` — which columns store a person's email address
+  (`users.email`). In pre-prod's copy of the live data the tool replaces every such address
+  but the owner's with a placeholder.
 
 Setup, the Access split, pre-prod, releases and local development: [docs/deploy.md](docs/deploy.md).
 Decisions, with the options rejected: [docs/adr](docs/adr/README.md).

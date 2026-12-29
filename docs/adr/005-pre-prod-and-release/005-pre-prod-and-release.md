@@ -66,6 +66,14 @@ Facts that shaped the change:
 5. Never: made-up rows (the design's call 4 (c)).
 6. A copy with people's addresses cleared (the design's call 4 (b)).
 
+**Other people's stored email addresses in a copy**
+
+19. Every stored address but the owner's is replaced by a placeholder, by the tool from
+    `v4.0.0` on. *(chosen; the owner's rule for every app, 2026-12-29)*
+20. Kept as copied. (What this record first said, on the same day, when the tool had nothing
+    for it.)
+21. A rewrite of this repository's own, in `preprod/after-seed.sql`.
+
 **Who applies a migration to the live database**
 
 7. The release itself, as its first change to anything live. *(chosen; the design)*
@@ -120,7 +128,8 @@ site-wide route exists and no other app's route is named.
 - `release.yml`: started by hand with a commit; calls `deploy.yml` for `production`.
 
 The tool's actions `check-env`, `check-access`, `release-gate` and `verify-deploy` are named
-at one exact version on every line, `@v2.0.0` when this was written. `.github/dependabot.yml`
+at one exact version on every line: `@v4.0.0` (first `@v2.0.0`; `v4.0.0` is the first version
+that replaces addresses in a copy, below). `.github/dependabot.yml`
 is the election atlas's: Dependabot checks the actions daily, proposes a new version of the
 tool at once and alone, and groups every other action's upgrade into one pull request after
 its 3-day wait. An upgrade of the tool then goes through pre-prod and a release like any
@@ -184,12 +193,48 @@ times. The design's answer is followed as written:
   the dump outside the checkout and deletes it in the same step, and prints no row; when a
   command fails it prints wrangler's error reason and never a statement. The row counts it
   would print are kept out of the log (above): the log says `counts match: yes` or `no`.
-- Stored addresses are kept exactly as copied, and no row is removed. In the approved design
-  "pinned to the owner" is about email the app sends, not about stored addresses (the task's
-  specification, confirmed on 2026-12-29). The one contact detail in the schema is
-  `users.email`. There is no `preprod/after-seed.sql`: the tables hold no key or token.
-- The copy is reached only through the pre-prod sign-in, which admits the same people as the
-  live one, and each of them sees only their own rows, as on the live site.
+- **A copy holds nobody's stored email address but the owner's.** The owner decided this for
+  every app on 2026-12-29, after this record first said addresses were kept as copied, and the
+  tool does it from `v4.0.0` on. Straight after the import, before the copy is checked, it
+  rewrites the columns the app declares: a row whose value is the owner's address keeps it, so
+  the owner signed in on pre-prod sees their own data; every other row gets
+  `user-<id>@preprod.invalid`, which no mail can reach. Then it proves it: it asks the copy for
+  the values that are not their own row's placeholder, and each must be the owner's address.
+  If the rewrite or the proof fails, the tool empties `time-track-preprod` again. After a
+  rehearsed migration it proves the column once more, so a migration that writes an address
+  into it fails the deploy.
+- **The declaration** is `preprod/contact-columns.json`: for the live database `time-track`,
+  the column `users.email`, with `id` as the row's key. It is the one column of the schema
+  that stores an address (`backend/migrations/0001_init.sql`), `id` is the table's primary
+  key, so the placeholders are distinct and `users.email` stays `UNIQUE`. The tool's
+  `check-env`, in every run of the tests and before every deploy, refuses a repository with a
+  database and no entry for it. A migration that adds a column for an address declares it in
+  the same pull request; an entry goes only after the release that drops its column from live.
+- **The owner's address** is the secret `PREPROD_OWNER_EMAIL` of the GitHub `preprod`
+  environment, set by `portfolio-app bootstrap --env preprod` from the tool's config on the
+  owner's machine. It is nowhere in this repository. `deploy.yml` hands it, as that
+  environment variable, to the two steps that may copy (`seed` on request, and the pre-prod
+  `migrate`) and to nothing else; that variable is what the `preprod-owner-email` input of the
+  tool's two actions sets. The tool never prints it and puts it on no command line. Without it
+  the tool refuses before anything is copied. `migrate` for `production` copies nothing, is
+  not given it and does not read it.
+- **What the log says about it**, as the tool wrote it:
+  `contact columns: users.email: placeholders verified: yes`, and after a rehearsed migration
+  `after the migration, contact columns: users.email: placeholders verified: yes`. A `no`
+  fails the step.
+- **What the rule does not cover.** Only the declared column is rewritten. The names of
+  trackers and timers, days and times are copied as they are, and a name a person typed may
+  itself hold an address. For a few seconds between the import and the rewrite the twin holds
+  the copied addresses. With the secret holding the wrong address every row is replaced, the
+  proof passes, and the owner finds an empty account on pre-prod: the tool cannot tell that
+  from an owner with no data.
+- **Who sees what in pre-prod.** The copy is reached only through the pre-prod sign-in. The
+  owner, signed in, finds their own rows. Anyone else that sign-in admits finds an empty
+  account: their copied rows belong to a placeholder address now, and the API makes a new
+  `users` row for an address it does not know (`backend/time_track/store.py`), so their
+  signing in stores their real address in pre-prod until the next copy.
+- There is no `preprod/after-seed.sql`: the tables hold no key or token. No row is removed, so
+  every table keeps the live row count and a migration is rehearsed on the same rows.
 - Anything typed into pre-prod is lost at the next copy.
 
 **What a request made with the pre-prod machine token looks like to the API.** The service
@@ -247,7 +292,14 @@ had to be switched off in pre-prod or pointed at the owner. The evidence:
   pre-prod must show. Here it would block the live database for an export on every merge and
   wipe whatever was typed into pre-prod each time, for nothing.
 - **5 and 6, made-up rows, or a copy with addresses cleared.** Not chosen by the owner, who
-  answered call 4 with (a).
+  answered call 4 with (a). The owner's later rule (19) replaces other people's addresses and
+  keeps the owner's own.
+- **20, addresses kept as copied.** Replaced by the owner's rule of 2026-12-29, before any copy
+  was made: `time-track-preprod` had never been filled.
+- **21, this repository's own rewrite in `preprod/after-seed.sql`.** Rejected by the
+  implementer. The file is fixed SQL in a public repository, so it could not name the address
+  to keep; the tool's rewrite runs before the copy is checked, proves itself, empties the twin
+  on failure, and is the same for every app.
 - **8, a separate workflow for live migrations.** Rejected by the implementer, following the
   design. The election atlas has one because its release never writes its database. Here it
   would be a second hand-started step whose order someone has to remember, the trap the design
@@ -274,7 +326,7 @@ had to be switched off in pre-prod or pointed at the owner. The evidence:
 ## Where the design and the merged tool and repos disagree, and which was followed
 
 The design is `pf-preprod-pattern/report.md`, approved on 2026-12-28. Where it and the merged
-tool (`my-skills-package` at `v2.0.0`), election-atlas or site-themes differ, the tool and the
+tool (`my-skills-package`, at `v2.0.0` and then `v4.0.0`), election-atlas or site-themes differ, the tool and the
 repos were followed, except on the second point.
 
 | The design says | The tool and the repos do | Followed |
@@ -286,7 +338,8 @@ repos were followed, except on the second point.
 | the smoke check runs in both environments (5.4) | site-themes requests nothing from the live zone from a runner | the repos; the release job says what it did not check |
 | `check-access --env production` checks what each `access_check.py` checked (5.4, 10.1) | it passes layouts this repo's script refuses (below) | both run; a release must pass both |
 | every shared step is one of the tool's actions (5.4, 12) | `migrate` and `seed` print row counts, and this repository's logs are public | the tool's two commands at the same version, through `quiet_d1.py` |
-| "email pinned to the owner" (call 4 (a)) | the tool pins nothing in the copy; that phrase is about email an app sends | stored addresses are kept as copied; Time Track sends none |
+| "email pinned to the owner" (call 4 (a)) is about email an app sends; stored addresses are copied (7.6) | from `v4.0.0` the tool replaces every stored address but the owner's in the declared columns, by the owner's later rule | the tool; Time Track sends no email |
+| `seed` and `migrate` take the owner's address by their actions' `preprod-owner-email` input (the tool's README) | here the two commands are not run as actions (the row above) | the same environment variable that input sets, `PREPROD_OWNER_EMAIL`, on the same two steps |
 | `check-env` reads the config files (5.3) | from `v2.0.0` it also requires that the GitHub environments `preprod` and `production` take jobs from `main` only | the tool |
 
 ## Consequences
@@ -345,8 +398,10 @@ repos were followed, except on the second point.
 What was run, on 2026-12-29, on the implementer's machine, with no Cloudflare token and no
 write to Cloudflare or GitHub:
 
-- **The tool's `check-env`**, `v2.0.0`, on the two configs, reading files only: both pass. With
-  the placeholder still in place it refused the API config under rule C5, and nothing else.
+- **The tool's `check-env`**, `v4.0.0`, on the two configs and the declaration, reading files
+  only: all three pass. Without `preprod/contact-columns.json` it refuses. (At `v2.0.0`, with
+  the database placeholder still in place, it refused the API config under rule C5, and
+  nothing else.)
 - **`frontend/config.test.mjs`** (6 tests): both configs as wrangler 4.152.0's own reader
   resolves them. Each pre-prod Worker has one route, on the pre-prod host, at the app's own
   path; no `workers.dev` or preview address; no cron; the database `time-track-preprod` under an
@@ -359,7 +414,7 @@ write to Cloudflare or GitHub:
   `time-track`. `wrangler deploy --dry-run --env preprod` lists `env.SHELL
   (site-shell-preprod)`; without `--env`, `site-shell`. `--tag` and `--message` are accepted
   through pywrangler. `ci.yml` repeats the four dry runs on every pull request.
-- **`.github/scripts/test_workflows.py`** (40 tests): the three files parsed, and the Guard
+- **`.github/scripts/test_workflows.py`** (47 tests): the three files parsed, and the Guard
   and the release's closing step run as bash with a runner's variables. The closing step makes
   no request and writes what was not checked to the summary. The Guard refuses `production`
   for every event but a manual dispatch, any ref but `main`, a short sha, a pre-prod deploy of
@@ -376,24 +431,51 @@ write to Cloudflare or GitHub:
   API route that does not reach the API, a path outside the app served as the app. The token is
   sent to the base URL's host only, a redirect is never followed, pre-prod mode refuses any
   host but the pre-prod one, and no body is printed.
-- **`.github/scripts/test_quiet_d1.py`** (18 tests): the filter on what the tool at `v2.0.0`
+  Seven of them are about the copy: the declaration names `users.email` under the live
+  database's name; the column exists after every migration and its placeholder is built from
+  the table's one primary key; every column a migration names after mail, an address or a
+  contact is declared (by name only, so a column that stores an address under another name is
+  the author's to declare); the owner's address is handed to the two steps that may copy, as
+  an environment variable, to no other step or job of any workflow and on no command line;
+  and the tool is at a version that replaces addresses.
+- **`.github/scripts/test_quiet_d1.py`** (29 tests): the filter on what the tool at `v4.0.0`
   really printed (next item) and on lines of other shapes: no table count, row count or
   before-and-after count comes out; a copy that is not the export says `counts match: no` and
   fails the step even if the tool exited 0; a line of an unknown shape has its numbers hidden.
+  The tool's yes line for a contact column is printed as written, on either side of the row
+  counts it drops; `placeholders verified: no` fails the step even if the tool exited 0; `seed`
+  and the pre-prod `migrate` refuse a tool older than `v4.0.0` before anything runs.
   Run as a process against a stand-in for the tool's command line: the tool's exit code is the
-  step's, its error stream is filtered too, and the token is on no command line.
+  step's, its error stream is filtered too, the token is on no command line, and the owner's
+  address reaches the tool from the environment and is printed nowhere.
 - **The tool's own `migrate` and `seed`, run for real on this app's schema, locally.** The
-  tool's code at `v2.0.0` and wrangler 4.152.0, through `backend/wrangler.jsonc`, with every
+  tool's code at `v4.0.0` (and before it at `v2.0.0`) and wrangler 4.152.0, through
+  `backend/wrangler.jsonc` and this repository's `preprod/contact-columns.json`, with every
   `--remote` turned into `--local` and the tool's two Cloudflare API calls (a database's name
-  by its id, the bookmark) answered by the harness; made-up rows in every table. Seen: the
-  first pre-prod deploy (5 migrations pending, the twin filled from the export, nothing left
-  to apply, exit 0); a second deploy (nothing to do); a refresh; a new migration rehearsed on
-  a fresh copy and then applied to the stand-in for the live database; a migration that fails
-  (exit 1, the reason printed). The local export carried the migrations table. What the tool
-  printed in those runs is the text the filter's tests use.
+  by its id, the bookmark) answered by the harness; made-up rows in every table, two users
+  with made-up addresses, one of them given as the owner's; no tool config on the machine, as
+  on a runner. Seen: without the owner's address, and with a value that is no address, the
+  run refused before anything was copied (exit 1); the first pre-prod deploy (5 migrations
+  pending, the twin filled from the export, `placeholders verified: yes`, nothing left to
+  apply, exit 0); a second deploy (nothing to do); a refresh; a new migration rehearsed on a
+  fresh copy, proved again after it, and then applied to the stand-in for the live database
+  with no address given; a migration that writes another address into `users.email`
+  (`placeholders verified: no`, exit 1, and the twin had no table left); a migration that
+  fails (exit 1, the reason printed); without the declaration, `migrate` and `check-env` both
+  refused. Read back afterwards: the twin held the owner's made-up address and
+  `user-2@preprod.invalid`; the stand-in for the live database held both addresses as
+  written. The local export carried the migrations table. What the tool printed in those runs
+  is the text the filter's tests use.
 - **`.github/scripts/test_access_check.py`** (20 tests): this repo's sign-in rules against app
   lists, six of them the layouts the tool's check passes.
-- **Twenty-three deliberate breaks**, one at a time, each failing at least one test. In a
+- **Fifteen more deliberate breaks for the copy's rule**, one at a time, each failing at least
+  one test: either copying step not given the owner's address; the live migration or the
+  whole job given it; the address put on a command line; the tool's actions back at `v3.0.0`,
+  or one of them at another version; the declaration empty, keyed by the twin, or building
+  the placeholder from a column that is not the key; a migration adding an undeclared
+  `backup_email`; the filter dropping the yes line, letting an older tool copy, not failing
+  on a `no`, or letting a later yes undo a `no`.
+- **Twenty-three deliberate breaks** before that, one at a time, each failing at least one test. In a
   workflow file or `smoke.py`: the Guard letting a merge reach production, `migrate` taking
   its environment from an input, `seed` not limited to pre-prod, `ci.yml` asking for
   production, a moving tag, a manual run offering production, the smoke check accepting an
@@ -409,7 +491,9 @@ write to Cloudflare or GitHub:
 - **`access_check.py` and the tool's `check-access --env production`, side by side**, the
   tool's with the inputs `deploy.yml` passes: on the 14 layouts of this repo's own fixtures 12
   are judged the same, the live layout among them; on 15 more, written to find where the two
-  codes differ, 10 are judged differently. The table under Consequences is those.
+  codes differ, 10 are judged differently. The table under Consequences is those. The tool's
+  check is the same file at `v4.0.0` as at `v2.0.0`, and the 15 were run again on it with the
+  same verdicts.
 - The existing suites: `backend` pytest, and the frontend's library, Worker, export and views
   tests, unchanged and passing.
 
@@ -426,6 +510,14 @@ What none of that shows, and only the first real pre-prod deploy can:
   fails on the twin and the live database is untouched.
 - `quiet_d1.py` on a runner: the clone of the tool at its tag, and that the tool run this way
   finds the deploy token in the job's environment as it does when run as an action.
+- **The first copy of real addresses.** That GitHub hands `PREPROD_OWNER_EMAIL` to the step
+  of a called workflow, and that the secret holds the address the owner's rows are stored
+  under. The first deploy's log will carry `contact columns: users.email: placeholders
+  verified: yes`, or the deploy fails and the twin is emptied. That line proves that no value
+  in `users.email` of the copy is anything but a placeholder or the address in the secret. It
+  does not prove the secret is the right address: with a wrong one the line still reads yes
+  and the owner, signed in on pre-prod, finds an empty account. So the owner seeing their own
+  trackers on pre-prod is the second half of the proof, and needs a person in a browser.
 - `pywrangler deploy --env preprod` for real: the Worker created, its route attached on a
   hostname another Worker holds as a Custom Domain, and the API's route winning over the
   frontend's there as it does live.

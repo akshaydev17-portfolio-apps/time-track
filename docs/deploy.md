@@ -16,7 +16,7 @@ what each one is and how to redo it.
 **Status (2026-12-29): the pre-prod twins exist.** With the owner's approval
 `portfolio-app bootstrap --env preprod` created the D1 database `time-track-preprod` (its id is
 committed in `env.preprod` of `backend/wrangler.jsonc`) and the GitHub `preprod` environment
-with its four secrets, and set both environments to take jobs from `main` only. The two pre-prod
+with its five secrets, and set both environments to take jobs from `main` only. The two pre-prod
 Workers are created by the first pre-prod deploy.
 
 ```
@@ -114,8 +114,9 @@ Put the printed `database_id` into `backend/wrangler.jsonc` in place of
 Both take jobs from the `main` branch only. `preprod` was made by
 `portfolio-app bootstrap --env preprod`: the same two secrets as below, plus
 `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`, the Access service token `preprod-checks`
-that lets a deploy's smoke check through the pre-prod sign-in gate. `production` was made by
-hand:
+that lets a deploy's smoke check through the pre-prod sign-in gate, and `PREPROD_OWNER_EMAIL`,
+the one stored address a copy of the live data keeps (§E). To change it:
+`gh secret set PREPROD_OWNER_EMAIL --env preprod`. `production` was made by hand:
 
 Settings → Environments → New environment `production`, with two environment secrets:
 
@@ -151,9 +152,21 @@ replaces `time-track-preprod` with a copy of `time-track`, so the migration is r
 today's rows at the live schema level. The first pre-prod deploy does this too: the twin starts
 empty, so every migration is pending. Between migrations the copy is not refreshed; to refresh
 it, run `deploy.yml` by hand with `refresh` ticked. Anything typed into pre-prod is lost at the
-next copy. Stored addresses are copied as they are; Time Track sends no email and calls no
-other service, from either host. The copy passes through the GitHub runner, which keeps the
-dump outside the checkout and deletes it.
+next copy. Time Track sends no email and calls no other service, from either host. The copy
+passes through the GitHub runner, which keeps the dump outside the checkout and deletes it.
+
+**A copy holds nobody's stored email address but the owner's.** Straight after the import the
+shared tool rewrites `users.email`, the column `preprod/contact-columns.json` declares: the
+owner's row keeps its address, so the owner signed in on pre-prod sees their own trackers, and
+every other row gets `user-<id>@preprod.invalid`. It then proves it, and the log says
+`contact columns: users.email: placeholders verified: yes`; if the proof fails, the copy is
+emptied and the deploy fails. The owner's address is the `preprod` environment's secret
+`PREPROD_OWNER_EMAIL` (§C) and is handed only to the two steps that may copy. Names of trackers
+and timers, days and times are copied as they are. A migration that adds a column for an
+address adds it to `preprod/contact-columns.json` in the same pull request, or the tests fail
+when the column is named after mail, an address or a contact; a column that stores an address
+under another name is the author's to declare. Anyone but the owner who signs in on pre-prod
+finds an empty account, and their signing in stores their address there until the next copy.
 
 **This repository's logs are public, so a deploy prints no figure about the data.** The copy
 and the migrations are the shared tool's `seed` and `migrate`, run through
