@@ -48,7 +48,7 @@ jobs:
       # with a database and no entry for it in preprod/contact-columns.json, which says
       # which columns hold a person's email address. It needs no Cloudflare token.
       - name: The pre-prod environment shares nothing with the live Workers (portfolio-app check-env)
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v4.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v10.0.0
         with:
           domain: akshayprabhakant.com
 

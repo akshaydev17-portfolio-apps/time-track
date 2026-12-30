@@ -211,7 +211,7 @@ jobs:
       # running is refused, whoever calls this workflow.
       - name: Release gate (production)
         if: inputs.environment == 'production'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v4.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/release-gate@v10.0.0
         with:
           sha: ${{ env.SHA }}
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -226,13 +226,13 @@ jobs:
       - uses: astral-sh/setup-uv@v7
 
       - name: Refuse a config whose pre-prod environment could touch a live resource
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v4.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-env@v10.0.0
         with:
           domain: ${{ env.DOMAIN }}
 
       - name: Refuse to deploy unless the pre-prod hostname is behind its sign-in app (preprod)
         if: inputs.environment == 'preprod'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v4.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v10.0.0
         with:
           env: preprod
           domain: ${{ env.DOMAIN }}
@@ -246,7 +246,7 @@ jobs:
       # serves, and three of the API's.
       - name: Refuse to deploy unless Cloudflare Access guards Time Track (production)
         if: inputs.environment == 'production'
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v4.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/check-access@v10.0.0
         with:
           env: production
           domain: ${{ env.DOMAIN }}
@@ -352,7 +352,7 @@ jobs:
           npx wrangler deploy $WRANGLER_ENV --tag "$SHA" --message "$SHA"
 
       - name: Cloudflare must say both Workers are running this commit
-        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v4.0.0
+        uses: akshaydev17-portfolio-apps/my-skills-package/actions/verify-deploy@v10.0.0
         with:
           env: ${{ env.ENVIRONMENT }}
           sha: ${{ env.SHA }}
